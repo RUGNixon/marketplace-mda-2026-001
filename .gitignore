@@ -1,0 +1,27 @@
+# Environment files
+.env
+.env.local
+.env.*.local
+*.env
+!.env.example
+!**/.env.example
+
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+dist/
+build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Supabase local temp
+.supabase/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+
