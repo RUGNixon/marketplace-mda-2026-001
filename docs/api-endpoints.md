@@ -1,0 +1,58 @@
+# Marketplace REST API & Supabase Endpoints
+
+## Authentication (`/api/auth`)
+- `POST /api/auth/register` — Register a `customer` or `supplier` (creates `public.users` + pending `supplier_profiles`).
+- `POST /api/auth/login` — Authenticate and receive JWT + user + supplier profile.
+- `GET /api/auth/me` — Fetch current authenticated profile.
+- `PATCH /api/auth/me` — Update personal `full_name` and `phone_number`.
+- `GET /api/auth/addresses` — List customer's saved delivery addresses.
+- `POST /api/auth/addresses` — Save a new customer delivery address.
+- `DELETE /api/auth/addresses/:id` — Delete a saved delivery address.
+
+## Suppliers (`/api/suppliers`)
+- `GET /api/suppliers/me` — Fetch own `supplier_profiles` record (`role = supplier`).
+- `PATCH /api/suppliers/me` — Update own business profile (`business_name`, description, contacts, address, logo).
+- `GET /api/suppliers/me/summary` — Fetch supplier product counts, incoming order count, and paid sales total.
+- `GET /api/suppliers/admin` — Admin list of all suppliers (filterable by `status`).
+- `PATCH /api/suppliers/admin/:id/status` — Admin approve, reject, or suspend supplier (`reason` required for reject/suspend).
+
+## Categories (`/api/categories`)
+- `GET /api/categories` — List active categories.
+- `POST /api/categories` — Admin create category.
+- `PATCH /api/categories/:id` — Admin update category.
+- `DELETE /api/categories/:id` — Admin delete category.
+
+## Products (`/api/products`)
+- `GET /api/products` — Public approved catalog (filterable by `category_id` and full-text `q`).
+- `GET /api/products/:id` — Public approved single product detail with images and supplier info.
+- `GET /api/products/supplier/me` — Supplier-isolated product list (all statuses + images).
+- `POST /api/products/supplier/me` — Supplier create product (`status = pending`).
+- `PATCH /api/products/supplier/me/:id` — Supplier update own product (can resubmit `rejected -> pending`).
+- `PATCH /api/products/supplier/me/:id/stock` — Supplier update stock quantity.
+- `DELETE /api/products/supplier/me/:id` — Supplier delete own product.
+- `PATCH /api/products/admin/:id/moderation` — Admin approve, reject, or archive product.
+
+## Shopping Cart (`/api/cart`)
+- `GET /api/cart` — Fetch customer's cart, items, and subtotal.
+- `POST /api/cart/items` — Add product or increment quantity in cart.
+- `PATCH /api/cart/items/:itemId` — Update cart item quantity.
+- `DELETE /api/cart/items/:itemId` — Remove item from cart.
+- `DELETE /api/cart` — Clear customer's cart.
+
+## Orders (`/api/orders`)
+- `POST /api/orders/checkout` — Customer atomic checkout (`public.checkout_from_cart`), splitting cart into per-supplier `sub_orders`.
+- `GET /api/orders/me` — Customer order history with per-supplier sub-orders and items.
+- `POST /api/orders/me/:orderId/pay` — Payment handoff placeholder recording MTN MoMo or Airtel Money selection.
+- `GET /api/orders/supplier/me` — Supplier-isolated `sub_orders` + `order_items` (never exposes other suppliers' items or parent `orders.total_amount`).
+- `PATCH /api/orders/supplier/me/:subOrderId/status` — Supplier update own `sub_order` status, tracking number, or cancellation reason.
+- `GET /api/orders/admin` — Admin view of all marketplace orders and sub-orders.
+
+## Notifications (`/api/notifications`)
+- `GET /api/notifications` — Authenticated user's notifications.
+- `PATCH /api/notifications/:id/read` — Mark notification as read.
+
+## Supabase RPCs Used Directly by Portals
+- `public.register_supplier_profile(...)` — Creates `supplier_profiles` and promotes user from `customer` to `supplier`.
+- `public.get_supplier_sub_orders()` — Returns isolated `sub_orders`, items, and delivery info for the authenticated supplier.
+- `public.checkout_from_cart(...)` — Atomic checkout & stock deduction across suppliers.
+

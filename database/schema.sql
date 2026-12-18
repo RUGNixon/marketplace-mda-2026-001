@@ -1,4 +1,4 @@
--- Canonical schema reference (synced with supabase/migrations/20261217150000_initial_schema.sql)
+-- Canonical schema reference (synced with supabase/migrations/20261217201051_initial_schema.sql)
 -- ==========================================
 -- Multi-Vendor E-Commerce Marketplace Schema
 -- Target: Supabase PostgreSQL 17

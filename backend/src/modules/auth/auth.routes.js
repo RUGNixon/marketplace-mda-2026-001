@@ -1,0 +1,206 @@
+const express = require('express');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const db = require('../../config/db');
+const { authenticate, getJwtSecret } = require('../../middleware/auth');
+
+const router = express.Router();
+
+function signToken(user) {
+  return jwt.sign({ sub: user.id, role: user.role }, getJwtSecret(), {
+    expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  });
+}
+
+router.post('/register', async (req, res, next) => {
+  const client = await db.pool.connect();
+  try {
+    const {
+      full_name,
+      email,
+      phone_number,
+      password,
+      role = 'customer',
+      business_name,
+      business_description,
+      business_phone,
+      business_email,
+      business_address,
+    } = req.body;
+
+    if (!full_name || !email || !password) {
+      return res.status(400).json({ error: 'full_name, email, and password are required' });
+    }
+    if (!['customer', 'supplier'].includes(role)) {
+      return res.status(400).json({ error: 'Self-registration is only allowed for customer or supplier' });
+    }
+    if (role === 'supplier' && !business_name) {
+      return res.status(400).json({ error: 'business_name is required for supplier registration' });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+
+    await client.query('BEGIN');
+    const userRes = await client.query(
+      `INSERT INTO public.users (full_name, email, phone_number, password_hash, role)
+       VALUES ($1, $2, $3, $4, $5::public.user_role)
+       RETURNING id, full_name, email, phone_number, role, is_active, created_at`,
+      [full_name.trim(), email.trim().toLowerCase(), phone_number || null, passwordHash, role]
+    );
+    const user = userRes.rows[0];
+
+    let supplierProfile = null;
+    if (role === 'supplier') {
+      const supRes = await client.query(
+        `INSERT INTO public.supplier_profiles
+          (user_id, business_name, business_description, business_phone, business_email, business_address, status)
+         VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+         RETURNING *`,
+        [
+          user.id,
+          business_name.trim(),
+          business_description || null,
+          business_phone || phone_number || null,
+          business_email || email.trim().toLowerCase(),
+          business_address || null,
+        ]
+      );
+      supplierProfile = supRes.rows[0];
+    }
+
+    await client.query('COMMIT');
+    const token = signToken(user);
+    return res.status(201).json({ token, user, supplier_profile: supplierProfile });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'Email or phone number is already registered' });
+    }
+    return next(err);
+  } finally {
+    client.release();
+  }
+});
+
+router.post('/login', async (req, res, next) => {
+  try {
+    const { email, password } = req.body;
+    if (!email || !password) {
+      return res.status(400).json({ error: 'email and password are required' });
+    }
+
+    const { rows } = await db.query(
+      `SELECT id, full_name, email, phone_number, password_hash, role, is_active
+       FROM public.users WHERE email = $1 LIMIT 1`,
+      [email.trim().toLowerCase()]
+    );
+    const user = rows[0];
+    if (!user || !user.password_hash) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+    if (!user.is_active) {
+      return res.status(403).json({ error: 'Account is deactivated' });
+    }
+
+    const valid = await bcrypt.compare(password, user.password_hash);
+    if (!valid) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+
+    let supplierProfile = null;
+    if (user.role === 'supplier') {
+      const supRes = await db.query(
+        'SELECT * FROM public.supplier_profiles WHERE user_id = $1 LIMIT 1',
+        [user.id]
+      );
+      supplierProfile = supRes.rows[0] || null;
+    }
+
+    const { password_hash: _ignored, ...safeUser } = user;
+    return res.json({
+      token: signToken(safeUser),
+      user: safeUser,
+      supplier_profile: supplierProfile,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/me', authenticate, async (req, res, next) => {
+  try {
+    let supplierProfile = null;
+    if (req.user.role === 'supplier') {
+      const { rows } = await db.query(
+        'SELECT * FROM public.supplier_profiles WHERE user_id = $1 LIMIT 1',
+        [req.user.id]
+      );
+      supplierProfile = rows[0] || null;
+    }
+    return res.json({ user: req.user, supplier_profile: supplierProfile });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/me', authenticate, async (req, res, next) => {
+  try {
+    const { full_name, phone_number } = req.body;
+    const { rows } = await db.query(
+      `UPDATE public.users
+       SET full_name = COALESCE($1, full_name),
+           phone_number = COALESCE($2, phone_number)
+       WHERE id = $3
+       RETURNING id, full_name, email, phone_number, role, is_active, updated_at`,
+      [full_name?.trim() || null, phone_number?.trim() || null, req.user.id]
+    );
+    return res.json({ user: rows[0] });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/addresses', authenticate, async (req, res, next) => {
+  try {
+    const { rows } = await db.query(
+      'SELECT * FROM public.customer_addresses WHERE customer_id = $1 ORDER BY is_default DESC, created_at DESC',
+      [req.user.id]
+    );
+    return res.json({ addresses: rows });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/addresses', authenticate, async (req, res, next) => {
+  try {
+    const { label = 'Home', recipient_name, phone_number, address_line, city, district, delivery_notes, is_default = false } = req.body;
+    if (!recipient_name || !phone_number || !address_line) {
+      return res.status(400).json({ error: 'recipient_name, phone_number, and address_line are required' });
+    }
+    if (is_default) {
+      await db.query('UPDATE public.customer_addresses SET is_default = FALSE WHERE customer_id = $1', [req.user.id]);
+    }
+    const { rows } = await db.query(
+      `INSERT INTO public.customer_addresses (customer_id, label, recipient_name, phone_number, address_line, city, district, delivery_notes, is_default)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING *`,
+      [req.user.id, label, recipient_name, phone_number, address_line, city || null, district || null, delivery_notes || null, Boolean(is_default)]
+    );
+    return res.status(201).json({ address: rows[0] });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/addresses/:id', authenticate, async (req, res, next) => {
+  try {
+    await db.query('DELETE FROM public.customer_addresses WHERE id = $1 AND customer_id = $2', [req.params.id, req.user.id]);
+    return res.status(204).send();
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;
+

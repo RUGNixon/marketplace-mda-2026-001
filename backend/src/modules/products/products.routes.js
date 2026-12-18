@@ -1,0 +1,269 @@
+const express = require('express');
+const db = require('../../config/db');
+const { authenticate, requireRole, attachSupplierProfile } = require('../../middleware/auth');
+
+const router = express.Router();
+
+// Public marketplace catalog (only approved & active products from approved suppliers)
+router.get('/', async (req, res, next) => {
+  try {
+    const { category_id, q } = req.query;
+    const params = [];
+    const conditions = [
+      "p.status = 'approved'",
+      'p.is_active = TRUE',
+      "sp.status = 'approved'",
+    ];
+
+    if (category_id) {
+      params.push(category_id);
+      conditions.push(`p.category_id = $${params.length}`);
+    }
+    if (q?.trim()) {
+      params.push(q.trim());
+      conditions.push(`p.search_vector @@ plainto_tsquery('english', $${params.length})`);
+    }
+
+    const { rows } = await db.query(
+      `SELECT p.*, sp.business_name AS supplier_name, c.name AS category_name,
+              COALESCE(
+                (SELECT json_agg(pi ORDER BY pi.is_primary DESC, pi.sort_order ASC)
+                 FROM public.product_images pi WHERE pi.product_id = p.id),
+                '[]'::json
+              ) AS images
+       FROM public.products p
+       JOIN public.supplier_profiles sp ON sp.id = p.supplier_id
+       LEFT JOIN public.categories c ON c.id = p.category_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY p.created_at DESC`,
+      params
+    );
+    return res.json({ products: rows });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Public single product detail
+router.get('/:id', async (req, res, next) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT p.*, sp.business_name AS supplier_name, sp.business_address AS supplier_address,
+              c.name AS category_name,
+              COALESCE(
+                (SELECT json_agg(pi ORDER BY pi.is_primary DESC, pi.sort_order ASC)
+                 FROM public.product_images pi WHERE pi.product_id = p.id),
+                '[]'::json
+              ) AS images
+       FROM public.products p
+       JOIN public.supplier_profiles sp ON sp.id = p.supplier_id
+       LEFT JOIN public.categories c ON c.id = p.category_id
+       WHERE p.id = $1 AND p.status = 'approved' AND p.is_active = TRUE AND sp.status = 'approved'
+       LIMIT 1`,
+      [req.params.id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Product not found' });
+    return res.json({ product: rows[0] });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Supplier-isolated products CRUD
+router.get('/supplier/me', authenticate, requireRole('supplier'), attachSupplierProfile, async (req, res, next) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT p.*, c.name AS category_name,
+              COALESCE(
+                (SELECT json_agg(pi ORDER BY pi.is_primary DESC, pi.sort_order ASC)
+                 FROM public.product_images pi WHERE pi.product_id = p.id),
+                '[]'::json
+              ) AS images
+       FROM public.products p
+       LEFT JOIN public.categories c ON c.id = p.category_id
+       WHERE p.supplier_id = $1
+       ORDER BY p.created_at DESC`,
+      [req.supplier.id]
+    );
+    return res.json({ products: rows });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/supplier/me', authenticate, requireRole('supplier'), attachSupplierProfile, async (req, res, next) => {
+  const client = await db.pool.connect();
+  try {
+    if (!['pending', 'approved'].includes(req.supplier.status)) {
+      return res.status(403).json({ error: 'Suspended or rejected suppliers cannot create products' });
+    }
+
+    const {
+      category_id,
+      name,
+      slug,
+      sku,
+      description,
+      unit = 'piece',
+      price,
+      currency = 'RWF',
+      stock_quantity = 0,
+      is_active = true,
+      images = [],
+    } = req.body;
+
+    if (!name || price === undefined || Number(price) < 0) {
+      return res.status(400).json({ error: 'Valid name and non-negative price are required' });
+    }
+
+    await client.query('BEGIN');
+    const prodRes = await client.query(
+      `INSERT INTO public.products
+         (supplier_id, category_id, name, slug, sku, description, unit, price, currency, stock_quantity, status, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', $11)
+       RETURNING *`,
+      [
+        req.supplier.id,
+        category_id || null,
+        name.trim(),
+        slug?.trim() || null,
+        sku?.trim() || null,
+        description || null,
+        unit,
+        Number(price),
+        currency,
+        Math.max(0, Number(stock_quantity)),
+        Boolean(is_active),
+      ]
+    );
+    const product = prodRes.rows[0];
+
+    if (Array.isArray(images) && images.length > 0) {
+      const hasPrimary = images.some((i) => i.is_primary);
+      for (let i = 0; i < images.length; i++) {
+        await client.query(
+          `INSERT INTO public.product_images (product_id, image_url, is_primary, sort_order)
+           VALUES ($1, $2, $3, $4)`,
+          [product.id, images[i].image_url, hasPrimary ? Boolean(images[i].is_primary) : i === 0, i]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    return res.status(201).json({ product });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    return next(err);
+  } finally {
+    client.release();
+  }
+});
+
+router.patch('/supplier/me/:id', authenticate, requireRole('supplier'), attachSupplierProfile, async (req, res, next) => {
+  try {
+    if (!['pending', 'approved'].includes(req.supplier.status)) {
+      return res.status(403).json({ error: 'Suspended or rejected suppliers cannot edit products' });
+    }
+
+    const { category_id, name, slug, sku, description, unit, price, stock_quantity, is_active, resubmit } = req.body;
+    const { rows } = await db.query(
+      `UPDATE public.products
+       SET category_id = COALESCE($1, category_id),
+           name = COALESCE($2, name),
+           slug = COALESCE($3, slug),
+           sku = COALESCE($4, sku),
+           description = COALESCE($5, description),
+           unit = COALESCE($6, unit),
+           price = COALESCE($7, price),
+           stock_quantity = COALESCE($8, stock_quantity),
+           is_active = COALESCE($9, is_active),
+           status = CASE WHEN $10 = TRUE AND status = 'rejected' THEN 'pending'::public.product_status ELSE status END
+       WHERE id = $11 AND supplier_id = $12
+       RETURNING *`,
+      [
+        category_id ?? null,
+        name?.trim() || null,
+        slug?.trim() || null,
+        sku?.trim() || null,
+        description ?? null,
+        unit ?? null,
+        price !== undefined ? Number(price) : null,
+        stock_quantity !== undefined ? Math.max(0, Number(stock_quantity)) : null,
+        is_active ?? null,
+        Boolean(resubmit),
+        req.params.id,
+        req.supplier.id,
+      ]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Product not found' });
+    return res.json({ product: rows[0] });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/supplier/me/:id/stock', authenticate, requireRole('supplier'), attachSupplierProfile, async (req, res, next) => {
+  try {
+    const { stock_quantity } = req.body;
+    if (stock_quantity === undefined || Number(stock_quantity) < 0) {
+      return res.status(400).json({ error: 'Non-negative stock_quantity is required' });
+    }
+
+    const { rows } = await db.query(
+      `UPDATE public.products
+       SET stock_quantity = $1
+       WHERE id = $2 AND supplier_id = $3
+       RETURNING id, name, stock_quantity, updated_at`,
+      [Number(stock_quantity), req.params.id, req.supplier.id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Product not found' });
+    return res.json({ product: rows[0] });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/supplier/me/:id', authenticate, requireRole('supplier'), attachSupplierProfile, async (req, res, next) => {
+  try {
+    const { rowCount } = await db.query(
+      'DELETE FROM public.products WHERE id = $1 AND supplier_id = $2',
+      [req.params.id, req.supplier.id]
+    );
+    if (rowCount === 0) return res.status(404).json({ error: 'Product not found' });
+    return res.status(204).send();
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin moderation endpoint
+router.patch('/admin/:id/moderation', authenticate, requireRole('admin'), async (req, res, next) => {
+  try {
+    const { status, reason } = req.body;
+    if (!['approved', 'rejected', 'archived'].includes(status)) {
+      return res.status(400).json({ error: 'status must be approved, rejected, or archived' });
+    }
+    if (status === 'rejected' && !reason?.trim()) {
+      return res.status(400).json({ error: 'reason is required when rejecting a product' });
+    }
+
+    const { rows } = await db.query(
+      `UPDATE public.products
+       SET status = $1::public.product_status,
+           reviewed_by = $2,
+           reviewed_at = NOW(),
+           is_active = CASE WHEN $1 = 'approved' THEN TRUE WHEN $1 = 'archived' THEN FALSE ELSE is_active END,
+           rejection_reason = CASE WHEN $1 = 'rejected' THEN $3 WHEN $1 = 'approved' THEN NULL ELSE rejection_reason END
+       WHERE id = $4
+       RETURNING *`,
+      [status, req.user.id, reason?.trim() || null, req.params.id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Product not found' });
+    return res.json({ product: rows[0] });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;
+
