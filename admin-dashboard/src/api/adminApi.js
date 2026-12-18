@@ -1,18 +1,37 @@
 import { supabase } from '../lib/supabase'
 
-/**
- * Send an in-app notification to a user (best effort; does not block admin action if insert fails).
- */
-async function createNotification({ userId, type, title, message, referenceType, referenceId }) {
-  if (!userId) return
-  await supabase.from('notifications').insert({
-    user_id: userId,
-    type,
-    title,
-    message,
-    reference_type: referenceType,
-    reference_id: referenceId,
-  })
+/* ============================================================================
+ * NOTIFICATIONS (Admin Inbox)
+ * ========================================================================== */
+export async function fetchAdminNotifications(userId) {
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('*')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(50)
+
+  if (error) throw error
+  return data || []
+}
+
+export async function markNotificationRead(notificationId) {
+  const { error } = await supabase
+    .from('notifications')
+    .update({ is_read: true, read_at: new Date().toISOString() })
+    .eq('id', notificationId)
+
+  if (error) throw error
+}
+
+export async function markAllNotificationsRead(userId) {
+  const { error } = await supabase
+    .from('notifications')
+    .update({ is_read: true, read_at: new Date().toISOString() })
+    .eq('user_id', userId)
+    .eq('is_read', false)
+
+  if (error) throw error
 }
 
 /* ============================================================================
@@ -156,22 +175,6 @@ export async function updateSupplierStatus({ supplier, nextStatus, reason = '', 
     .single()
 
   if (error) throw error
-
-  const statusMessages = {
-    approved: `Your supplier account "${supplier.business_name}" has been approved and is now active.`,
-    rejected: `Your supplier application "${supplier.business_name}" was rejected. Reason: ${reason.trim()}`,
-    suspended: `Your supplier account "${supplier.business_name}" has been suspended. Reason: ${reason.trim()}`,
-  }
-
-  await createNotification({
-    userId: supplier.user_id,
-    type: 'supplier_status',
-    title: `Supplier Account ${nextStatus.charAt(0).toUpperCase() + nextStatus.slice(1)}`,
-    message: statusMessages[nextStatus] || `Supplier status updated to ${nextStatus}.`,
-    referenceType: 'supplier_profile',
-    referenceId: supplier.id,
-  })
-
   return data
 }
 
@@ -235,25 +238,6 @@ export async function moderateProduct({ product, nextStatus, reason = '', isActi
     .single()
 
   if (error) throw error
-
-  if (product.supplier?.user_id) {
-    const message =
-      nextStatus === 'approved'
-        ? `Your product "${product.name}" has been approved and is live on the marketplace.`
-        : nextStatus === 'rejected'
-          ? `Your product "${product.name}" was rejected. Reason: ${reason.trim()}`
-          : `Your product "${product.name}" status changed to ${nextStatus}.`
-
-    await createNotification({
-      userId: product.supplier.user_id,
-      type: 'product_moderation',
-      title: `Product ${nextStatus.charAt(0).toUpperCase() + nextStatus.slice(1)}`,
-      message,
-      referenceType: 'product',
-      referenceId: product.id,
-    })
-  }
-
   return data
 }
 

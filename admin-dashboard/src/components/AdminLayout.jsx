@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import { supabase } from '../lib/supabase'
+import { NotificationBell } from './NotificationBell'
 
 const NAV_ITEMS = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
@@ -190,6 +191,7 @@ export function AdminLayout() {
             <h1 className="topbar-title">{title}</h1>
           </div>
           <div className="actions-row">
+            <NotificationBell />
             <span className="badge badge--success">Admin</span>
           </div>
         </header>

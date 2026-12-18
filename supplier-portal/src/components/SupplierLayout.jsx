@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import { supabase } from '../lib/supabase'
+import { NotificationBell } from './NotificationBell'
 import { StatusBadge } from './StatusBadge'
 
 const NAV_ITEMS = [
@@ -191,6 +192,7 @@ export function SupplierLayout() {
             <h1 className="topbar-title">{title}</h1>
           </div>
           <div className="actions-row">
+            <NotificationBell />
             <span className="cell-sub">Store status:</span>
             <StatusBadge status={supplierProfile?.status} />
           </div>
