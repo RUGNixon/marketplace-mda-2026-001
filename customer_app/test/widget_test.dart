@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:customer_app/core/constants/app_config.dart';
 import 'package:customer_app/core/utils/formatters.dart';
 import 'package:customer_app/models/product_model.dart';
+import 'package:customer_app/services/order_service.dart';
+import 'package:customer_app/widgets/momo_collection_widget.dart';
 import 'package:customer_app/widgets/product_card.dart';
 
 void main() {
@@ -59,5 +61,112 @@ void main() {
     await tester.tap(find.text('Fresh Arabica Coffee Beans'));
     await tester.pump();
     expect(tapped, isTrue);
+  });
+
+  test('MomoPaymentResult parses waiting and successful states', () {
+    final waiting = MomoPaymentResult.fromJson({
+      'mode': 'sandbox_simulator',
+      'status': 'waiting_for_approval',
+      'order_number': 'ORD-2026-0010',
+      'amount': 24000,
+      'currency': 'RWF',
+      'payer_phone': '250788123456',
+      'internal_reference': 'ref-123',
+      'message': 'Prompt sent',
+    });
+
+    expect(waiting.isSimulator, isTrue);
+    expect(waiting.isWaiting, isTrue);
+    expect(waiting.isSuccessful, isFalse);
+    expect(waiting.amount, 24000);
+
+    final paid = MomoPaymentResult.fromJson({
+      'mode': 'mtn_sandbox',
+      'status': 'successful',
+      'order_number': 'ORD-2026-0010',
+      'amount': 24000,
+      'currency': 'RWF',
+      'payer_phone': '46733123453',
+      'internal_reference': 'ref-123',
+      'external_reference': 'FIN-999',
+      'message': 'Confirmed',
+    });
+
+    expect(paid.isSimulator, isFalse);
+    expect(paid.isSuccessful, isTrue);
+    expect(paid.externalReference, 'FIN-999');
+  });
+
+  testWidgets(
+      'MomoCollectionSandboxSheet validates phone, initiates prompt, and simulates approval',
+      (WidgetTester tester) async {
+    String? initiatedPhone;
+    String? simulatedOutcome;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: MomoCollectionSandboxSheet(
+              orderId: 'order-1',
+              orderNumber: 'ORD-2026-0042',
+              amount: 15000,
+              currency: 'RWF',
+              initialPhone: '0788000000',
+              onInitiate: (orderId, phone) async {
+                initiatedPhone = phone;
+                return MomoPaymentResult(
+                  mode: 'sandbox_simulator',
+                  status: 'waiting_for_approval',
+                  orderNumber: 'ORD-2026-0042',
+                  amount: 15000,
+                  currency: 'RWF',
+                  payerPhone: phone,
+                  internalReference: 'sbx-ref-1',
+                  message: 'Sandbox prompt ready.',
+                );
+              },
+              onSimulate: (orderId, outcome) async {
+                simulatedOutcome = outcome;
+                return const MomoPaymentResult(
+                  mode: 'sandbox_simulator',
+                  status: 'successful',
+                  orderNumber: 'ORD-2026-0042',
+                  amount: 15000,
+                  currency: 'RWF',
+                  payerPhone: '46733123453',
+                  internalReference: 'sbx-ref-1',
+                  externalReference: 'MOMO-SBX-777',
+                  message: 'Sandbox MoMo payment approved.',
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('MTN MoMo Collection'), findsOneWidget);
+    expect(find.text('SANDBOX'), findsOneWidget);
+    expect(find.text('Order #ORD-2026-0042'), findsOneWidget);
+    expect(find.text('RWF 15,000'), findsOneWidget);
+
+    await tester.tap(find.text('Sandbox Pass (46733123453)'));
+    await tester.pump();
+
+    await tester.tap(find.text('Send MoMo Prompt'));
+    await tester.pumpAndSettle();
+
+    expect(initiatedPhone, '46733123453');
+    expect(find.text('Awaiting MoMo Approval'), findsOneWidget);
+    expect(find.text('Approve'), findsOneWidget);
+    expect(find.text('Decline'), findsOneWidget);
+
+    await tester.tap(find.text('Approve'));
+    await tester.pumpAndSettle();
+
+    expect(simulatedOutcome, 'successful');
+    expect(find.text('MoMo Payment Confirmed'), findsOneWidget);
+    expect(find.text('Provider Txn ID: MOMO-SBX-777'), findsOneWidget);
   });
 }

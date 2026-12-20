@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../../config/db');
 const { authenticate, requireRole, attachSupplierProfile } = require('../../middleware/auth');
+const momoSandbox = require('../payments/momoSandbox.service');
 
 const router = express.Router();
 
@@ -59,12 +60,21 @@ router.get('/me', authenticate, requireRole('customer'), async (req, res, next) 
   }
 });
 
-// Payment handoff placeholder (records selected MTN MoMo / Airtel Money provider without external gateway call)
+// Payment handoff: MTN MoMo uses Collection Sandbox; Airtel Money / Mock remain placeholder recording
 router.post('/me/:orderId/pay', authenticate, requireRole('customer'), async (req, res, next) => {
   try {
     const { provider, payer_phone } = req.body;
     if (!['mtn_momo', 'airtel_money', 'mock'].includes(provider)) {
       return res.status(400).json({ error: 'provider must be mtn_momo, airtel_money, or mock' });
+    }
+
+    if (provider === 'mtn_momo') {
+      const result = await momoSandbox.initiateMomoSandbox({
+        userId: req.user.id,
+        orderId: req.params.orderId,
+        payerPhone: payer_phone,
+      });
+      return res.json(result);
     }
 
     const orderRes = await db.query(
@@ -96,6 +106,34 @@ router.post('/me/:orderId/pay', authenticate, requireRole('customer'), async (re
       message: `Payment request recorded for ${provider}. Provider gateway integration pending.`,
       payment: payRes.rows[0] || null,
     });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Poll MTN MoMo Collection Sandbox status for a customer's order
+router.get('/me/:orderId/pay/status', authenticate, requireRole('customer'), async (req, res, next) => {
+  try {
+    const result = await momoSandbox.checkMomoSandboxStatus({
+      userId: req.user.id,
+      orderId: req.params.orderId,
+    });
+    return res.json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Sandbox-only helper to approve or decline an initiated MTN MoMo test payment
+router.post('/me/:orderId/pay/simulate', authenticate, requireRole('customer'), async (req, res, next) => {
+  try {
+    const { outcome } = req.body || {};
+    const result = await momoSandbox.simulateMomoSandboxConfirm({
+      userId: req.user.id,
+      orderId: req.params.orderId,
+      outcome,
+    });
+    return res.json(result);
   } catch (err) {
     return next(err);
   }

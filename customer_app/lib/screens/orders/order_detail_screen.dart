@@ -5,7 +5,10 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_config.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/order_model.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/notification_provider.dart';
 import '../../providers/order_provider.dart';
+import '../../widgets/momo_collection_widget.dart';
 import '../../widgets/status_badge.dart';
 
 class OrderDetailScreen extends StatefulWidget {
@@ -31,6 +34,34 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Future<void> _handleMakePayment() async {
+    if (_selectedProvider == 'mtn_momo') {
+      final orderProvider = context.read<OrderProvider>();
+      final notifProvider = context.read<NotificationProvider>();
+      final uid = context.read<AuthProvider>().user?.id;
+      final momoRes = await MomoCollectionSandboxSheet.show(
+        context,
+        orderId: widget.order.id,
+        orderNumber: widget.order.orderNumber,
+        amount: widget.order.totalAmount,
+        currency: widget.order.currency,
+        initialPhone: widget.order.deliveryPhone,
+      );
+      if (!mounted) return;
+      if (uid != null) {
+        await Future.wait([
+          orderProvider.loadOrders(uid),
+          notifProvider.loadNotifications(uid),
+        ]);
+      }
+      if (!mounted) return;
+      if (momoRes != null && momoRes.message.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(momoRes.message)),
+        );
+      }
+      return;
+    }
+
     setState(() => _paying = true);
     try {
       final msg = await context.read<OrderProvider>().makePaymentPlaceholder(
@@ -42,11 +73,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(
-            _selectedProvider == 'mtn_momo'
-                ? 'MTN Mobile Money'
-                : 'Airtel Money',
-          ),
+          title: const Text('Airtel Money'),
           content: Text(msg),
           actions: [
             FilledButton(
@@ -63,7 +90,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final order = widget.order;
+    final order = context
+            .watch<OrderProvider>()
+            .orders
+            .where((o) => o.id == widget.order.id)
+            .firstOrNull ??
+        widget.order;
     final canPay = order.paymentStatus != 'successful' &&
         order.overallStatus != 'cancelled';
 

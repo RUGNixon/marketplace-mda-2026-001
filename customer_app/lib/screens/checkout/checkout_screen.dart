@@ -8,6 +8,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/notification_provider.dart';
 import '../../providers/order_provider.dart';
+import '../../widgets/momo_collection_widget.dart';
 import '../orders/order_detail_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
@@ -89,6 +90,41 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     ]);
 
     if (!mounted) return;
+    if (_paymentProvider == 'mtn_momo') {
+      final momoRes = await MomoCollectionSandboxSheet.show(
+        context,
+        orderId: result.orderId,
+        orderNumber: result.orderNumber,
+        amount: result.totalAmount,
+        currency: result.currency,
+        initialPhone: _phoneCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      await Future.wait([
+        orderProvider.loadOrders(uid),
+        notifProvider.loadNotifications(uid),
+      ]);
+      if (!mounted) return;
+      if (momoRes != null && momoRes.message.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(momoRes.message)),
+        );
+      }
+      final created = orderProvider.orders
+          .where((o) => o.id == result.orderId)
+          .firstOrNull;
+      if (created != null) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => OrderDetailScreen(order: created),
+          ),
+        );
+      } else {
+        Navigator.of(context).pop();
+      }
+      return;
+    }
+
     final providerLabel =
         _paymentProvider == 'mtn_momo' ? 'MTN Mobile Money' : 'Airtel Money';
 

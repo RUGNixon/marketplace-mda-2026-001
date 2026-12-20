@@ -2,6 +2,49 @@ import '../core/constants/app_config.dart';
 import '../core/network/api_client.dart';
 import '../models/order_model.dart';
 
+class MomoPaymentResult {
+  const MomoPaymentResult({
+    required this.mode,
+    required this.status,
+    required this.orderNumber,
+    required this.amount,
+    required this.currency,
+    required this.payerPhone,
+    required this.internalReference,
+    required this.message,
+    this.externalReference,
+  });
+
+  factory MomoPaymentResult.fromJson(Map<String, dynamic> json) {
+    return MomoPaymentResult(
+      mode: json['mode']?.toString() ?? 'sandbox_simulator',
+      status: json['status']?.toString() ?? 'waiting_for_approval',
+      orderNumber: json['order_number']?.toString() ?? '',
+      amount: (json['amount'] as num?)?.toDouble() ?? 0,
+      currency: json['currency']?.toString() ?? 'RWF',
+      payerPhone: json['payer_phone']?.toString() ?? '',
+      internalReference: json['internal_reference']?.toString() ?? '',
+      externalReference: json['external_reference']?.toString(),
+      message: json['message']?.toString() ?? '',
+    );
+  }
+
+  final String mode;
+  final String status;
+  final String orderNumber;
+  final double amount;
+  final String currency;
+  final String payerPhone;
+  final String internalReference;
+  final String? externalReference;
+  final String message;
+
+  bool get isSuccessful => status == 'successful';
+  bool get isFailed => status == 'failed';
+  bool get isWaiting => status == 'waiting_for_approval' || status == 'pending';
+  bool get isSimulator => mode == 'sandbox_simulator';
+}
+
 class CheckoutResult {
   const CheckoutResult({
     required this.orderId,
@@ -92,6 +135,72 @@ class OrderService {
         .whereType<Map<String, dynamic>>()
         .map(OrderModel.fromJson)
         .toList();
+  }
+
+  Future<MomoPaymentResult> initiateMomoSandbox({
+    required String orderId,
+    required String payerPhone,
+  }) async {
+    if (AppConfig.useExpressBackend) {
+      final res = await _api.express.post<Map<String, dynamic>>(
+        '/orders/me/$orderId/pay',
+        data: {'provider': 'mtn_momo', 'payer_phone': payerPhone.trim()},
+      );
+      return MomoPaymentResult.fromJson(res.data ?? const {});
+    }
+
+    final res = await _api.supabase.post<Map<String, dynamic>>(
+      '${AppConfig.supabaseUrl}/functions/v1/momo-collection-sandbox',
+      data: {
+        'action': 'initiate',
+        'order_id': orderId,
+        'payer_phone': payerPhone.trim(),
+      },
+    );
+    return MomoPaymentResult.fromJson(res.data ?? const {});
+  }
+
+  Future<MomoPaymentResult> checkMomoSandboxStatus({
+    required String orderId,
+  }) async {
+    if (AppConfig.useExpressBackend) {
+      final res = await _api.express.get<Map<String, dynamic>>(
+        '/orders/me/$orderId/pay/status',
+      );
+      return MomoPaymentResult.fromJson(res.data ?? const {});
+    }
+
+    final res = await _api.supabase.post<Map<String, dynamic>>(
+      '${AppConfig.supabaseUrl}/functions/v1/momo-collection-sandbox',
+      data: {
+        'action': 'status',
+        'order_id': orderId,
+      },
+    );
+    return MomoPaymentResult.fromJson(res.data ?? const {});
+  }
+
+  Future<MomoPaymentResult> simulateMomoSandboxOutcome({
+    required String orderId,
+    required String outcome,
+  }) async {
+    if (AppConfig.useExpressBackend) {
+      final res = await _api.express.post<Map<String, dynamic>>(
+        '/orders/me/$orderId/pay/simulate',
+        data: {'outcome': outcome},
+      );
+      return MomoPaymentResult.fromJson(res.data ?? const {});
+    }
+
+    final res = await _api.supabase.post<Map<String, dynamic>>(
+      '${AppConfig.supabaseUrl}/functions/v1/momo-collection-sandbox',
+      data: {
+        'action': 'simulate_confirm',
+        'order_id': orderId,
+        'outcome': outcome,
+      },
+    );
+    return MomoPaymentResult.fromJson(res.data ?? const {});
   }
 
   Future<String> triggerPaymentPlaceholder({

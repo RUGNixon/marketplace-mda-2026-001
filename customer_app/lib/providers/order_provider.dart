@@ -69,6 +69,32 @@ class OrderProvider extends ChangeNotifier {
     }
   }
 
+  Future<MomoPaymentResult> initiateMomoSandbox({
+    required String orderId,
+    required String payerPhone,
+  }) {
+    return _orderService.initiateMomoSandbox(
+      orderId: orderId,
+      payerPhone: payerPhone,
+    );
+  }
+
+  Future<MomoPaymentResult> checkMomoSandboxStatus({
+    required String orderId,
+  }) {
+    return _orderService.checkMomoSandboxStatus(orderId: orderId);
+  }
+
+  Future<MomoPaymentResult> simulateMomoSandboxOutcome({
+    required String orderId,
+    required String outcome,
+  }) {
+    return _orderService.simulateMomoSandboxOutcome(
+      orderId: orderId,
+      outcome: outcome,
+    );
+  }
+
   Future<String> makePaymentPlaceholder({
     required String orderId,
     required String provider,
