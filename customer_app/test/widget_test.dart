@@ -5,6 +5,7 @@ import 'package:customer_app/core/constants/app_config.dart';
 import 'package:customer_app/core/utils/formatters.dart';
 import 'package:customer_app/models/product_model.dart';
 import 'package:customer_app/services/order_service.dart';
+import 'package:customer_app/widgets/airtel_collection_widget.dart';
 import 'package:customer_app/widgets/momo_collection_widget.dart';
 import 'package:customer_app/widgets/product_card.dart';
 
@@ -168,5 +169,78 @@ void main() {
     expect(simulatedOutcome, 'successful');
     expect(find.text('MoMo Payment Confirmed'), findsOneWidget);
     expect(find.text('Provider Txn ID: MOMO-SBX-777'), findsOneWidget);
+  });
+
+  testWidgets(
+      'AirtelCollectionSandboxSheet validates phone, initiates prompt, and simulates approval',
+      (WidgetTester tester) async {
+    String? initiatedPhone;
+    String? simulatedOutcome;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: AirtelCollectionSandboxSheet(
+              orderId: 'order-2',
+              orderNumber: 'ORD-2026-0099',
+              amount: 22000,
+              currency: 'RWF',
+              initialPhone: '0730000001',
+              onInitiate: (orderId, phone) async {
+                initiatedPhone = phone;
+                return MomoPaymentResult(
+                  provider: 'airtel_money',
+                  mode: 'sandbox_simulator',
+                  status: 'waiting_for_approval',
+                  orderNumber: 'ORD-2026-0099',
+                  amount: 22000,
+                  currency: 'RWF',
+                  payerPhone: phone,
+                  internalReference: 'airtel-ref-1',
+                  message: 'Airtel sandbox prompt ready.',
+                );
+              },
+              onSimulate: (orderId, outcome) async {
+                simulatedOutcome = outcome;
+                return const MomoPaymentResult(
+                  provider: 'airtel_money',
+                  mode: 'sandbox_simulator',
+                  status: 'successful',
+                  orderNumber: 'ORD-2026-0099',
+                  amount: 22000,
+                  currency: 'RWF',
+                  payerPhone: '0730000001',
+                  internalReference: 'airtel-ref-1',
+                  externalReference: 'AIRTEL-SBX-888',
+                  message: 'Sandbox Airtel Money payment approved.',
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Airtel Money Collection'), findsOneWidget);
+    expect(find.text('SANDBOX'), findsOneWidget);
+    expect(find.text('Order #ORD-2026-0099'), findsOneWidget);
+    expect(find.text('RWF 22,000'), findsOneWidget);
+
+    await tester.tap(find.text('Airtel Pass (0730000001)'));
+    await tester.pump();
+
+    await tester.tap(find.text('Send Airtel Prompt'));
+    await tester.pumpAndSettle();
+
+    expect(initiatedPhone, '0730000001');
+    expect(find.text('Awaiting Airtel PIN Approval'), findsOneWidget);
+
+    await tester.tap(find.text('Approve'));
+    await tester.pumpAndSettle();
+
+    expect(simulatedOutcome, 'successful');
+    expect(find.text('Airtel Payment Confirmed'), findsOneWidget);
+    expect(find.text('Provider Txn ID: AIRTEL-SBX-888'), findsOneWidget);
   });
 }

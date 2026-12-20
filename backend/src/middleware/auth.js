@@ -1,10 +1,20 @@
 const jwt = require('jsonwebtoken');
 const db = require('../config/db');
 
+const COMPROMISED_EXAMPLE_SECRET =
+  '85aa6f7db7f11a174250aa998029f21669fb229a6ad6d9d4a09b003f8291d424';
+
 function getJwtSecret() {
-  const secret = process.env.JWT_SECRET;
+  const secret = (process.env.JWT_SECRET || '').trim();
   if (!secret) {
     throw new Error('JWT_SECRET environment variable is required');
+  }
+  if (
+    secret.length < 32 ||
+    secret.startsWith('replace-with') ||
+    secret === COMPROMISED_EXAMPLE_SECRET
+  ) {
+    throw new Error('JWT_SECRET must be a strong unique secret (at least 32 chars) and not an example value');
   }
   return secret;
 }
@@ -17,7 +27,7 @@ async function authenticate(req, res, next) {
       return res.status(401).json({ error: 'Authentication token required' });
     }
 
-    const decoded = jwt.verify(token, getJwtSecret());
+    const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
     const { rows } = await db.query(
       'SELECT id, full_name, email, phone_number, role, is_active FROM public.users WHERE id = $1 LIMIT 1',
       [decoded.sub]

@@ -8,6 +8,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/notification_provider.dart';
 import '../../providers/order_provider.dart';
+import '../../widgets/airtel_collection_widget.dart';
 import '../../widgets/momo_collection_widget.dart';
 import '../orders/order_detail_screen.dart';
 
@@ -90,24 +91,34 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     ]);
 
     if (!mounted) return;
-    if (_paymentProvider == 'mtn_momo') {
-      final momoRes = await MomoCollectionSandboxSheet.show(
-        context,
-        orderId: result.orderId,
-        orderNumber: result.orderNumber,
-        amount: result.totalAmount,
-        currency: result.currency,
-        initialPhone: _phoneCtrl.text.trim(),
-      );
+    if (_paymentProvider == 'mtn_momo' || _paymentProvider == 'airtel_money') {
+      final phone = _phoneCtrl.text.trim();
+      final sandboxRes = _paymentProvider == 'mtn_momo'
+          ? await MomoCollectionSandboxSheet.show(
+              context,
+              orderId: result.orderId,
+              orderNumber: result.orderNumber,
+              amount: result.totalAmount,
+              currency: result.currency,
+              initialPhone: phone,
+            )
+          : await AirtelCollectionSandboxSheet.show(
+              context,
+              orderId: result.orderId,
+              orderNumber: result.orderNumber,
+              amount: result.totalAmount,
+              currency: result.currency,
+              initialPhone: phone,
+            );
       if (!mounted) return;
       await Future.wait([
         orderProvider.loadOrders(uid),
         notifProvider.loadNotifications(uid),
       ]);
       if (!mounted) return;
-      if (momoRes != null && momoRes.message.isNotEmpty) {
+      if (sandboxRes != null && sandboxRes.message.isNotEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(momoRes.message)),
+          SnackBar(content: Text(sandboxRes.message)),
         );
       }
       final created = orderProvider.orders

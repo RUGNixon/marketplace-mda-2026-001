@@ -8,6 +8,7 @@ const router = express.Router();
 
 function signToken(user) {
   return jwt.sign({ sub: user.id, role: user.role }, getJwtSecret(), {
+    algorithm: 'HS256',
     expiresIn: process.env.JWT_EXPIRES_IN || '7d',
   });
 }
@@ -30,6 +31,12 @@ router.post('/register', async (req, res, next) => {
 
     if (!full_name || !email || !password) {
       return res.status(400).json({ error: 'full_name, email, and password are required' });
+    }
+    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return res.status(400).json({ error: 'A valid email address is required' });
+    }
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'Password must be between 8 and 128 characters' });
     }
     if (!['customer', 'supplier'].includes(role)) {
       return res.status(400).json({ error: 'Self-registration is only allowed for customer or supplier' });

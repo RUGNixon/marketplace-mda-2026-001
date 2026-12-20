@@ -1,22 +1,30 @@
 const crypto = require('crypto');
-const db = require('../../config/db');
-
-function httpError(status, message) {
-  const err = new Error(message);
-  err.status = status;
-  return err;
-}
+const {
+  httpError,
+  getCustomerOrder,
+  getLatestOrderPayment,
+  isWithinInitiateCooldown,
+  verifyGatewayAmountAndCurrency,
+  savePaymentAndSyncOrder,
+  buildSandboxResponse,
+} = require('./paymentSandbox.helpers');
 
 function getMomoConfig() {
   const targetEnv = (process.env.MOMO_TARGET_ENVIRONMENT || 'sandbox').trim().toLowerCase();
-  const allowSimulation =
-    targetEnv === 'sandbox' &&
-    String(process.env.MOMO_ALLOW_SANDBOX_SIMULATION || 'true').toLowerCase() !== 'false';
+  const isProd = (process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
   const baseUrl = (process.env.MOMO_BASE_URL || 'https://sandbox.momodeveloper.mtn.com').replace(/\/+$/, '');
   const subscriptionKey = (process.env.MOMO_SUBSCRIPTION_KEY || '').trim();
   const apiUser = (process.env.MOMO_API_USER || '').trim();
   const apiKey = (process.env.MOMO_API_KEY || '').trim();
   const callbackUrl = (process.env.MOMO_CALLBACK_URL || '').trim();
+  const hasLiveSandboxCredentials = Boolean(subscriptionKey && apiUser && apiKey);
+
+  // Strictly opt-in (`=== 'true'`) and automatically disabled if live credentials exist or in production
+  const allowSimulation =
+    !hasLiveSandboxCredentials &&
+    !isProd &&
+    targetEnv === 'sandbox' &&
+    String(process.env.MOMO_ALLOW_SANDBOX_SIMULATION || 'false').trim().toLowerCase() === 'true';
 
   return {
     targetEnv,
@@ -26,7 +34,7 @@ function getMomoConfig() {
     apiUser,
     apiKey,
     callbackUrl,
-    hasLiveSandboxCredentials: Boolean(subscriptionKey && apiUser && apiKey),
+    hasLiveSandboxCredentials,
   };
 }
 
@@ -44,6 +52,11 @@ function normalizeMsisdn(rawPhone) {
   return normalized;
 }
 
+function formatChargeAmount(totalAmount) {
+  const numericAmount = Number(totalAmount);
+  return Number.isInteger(numericAmount) ? numericAmount : Number(numericAmount.toFixed(2));
+}
+
 async function fetchMomoAccessToken(cfg) {
   const auth = Buffer.from(`${cfg.apiUser}:${cfg.apiKey}`).toString('base64');
   const res = await fetch(`${cfg.baseUrl}/collection/token/`, {
@@ -55,8 +68,7 @@ async function fetchMomoAccessToken(cfg) {
   });
 
   if (!res.ok) {
-    const body = await res.text();
-    throw httpError(502, `MTN MoMo auth failed (${res.status}): ${body || 'upstream error'}`);
+    throw httpError(502, `MTN MoMo authentication failed (${res.status}).`);
   }
   const data = await res.json();
   if (!data.access_token) {
@@ -65,16 +77,13 @@ async function fetchMomoAccessToken(cfg) {
   return data.access_token;
 }
 
-async function callMomoRequestToPay(cfg, token, { internalReference, order, payerPhone }) {
-  const sandboxCurrency = cfg.targetEnv === 'sandbox' ? 'EUR' : order.currency;
-  const numericAmount = Number(order.total_amount);
-  const formattedAmount = Number.isInteger(numericAmount)
-    ? String(numericAmount)
-    : numericAmount.toFixed(2);
+async function callMomoRequestToPay(cfg, token, { referenceId, order, payerPhone }) {
+  const gatewayCurrency = cfg.targetEnv === 'sandbox' ? 'EUR' : order.currency;
+  const amount = formatChargeAmount(order.total_amount);
 
   const headers = {
     Authorization: `Bearer ${token}`,
-    'X-Reference-Id': internalReference,
+    'X-Reference-Id': referenceId,
     'X-Target-Environment': cfg.targetEnv,
     'Ocp-Apim-Subscription-Key': cfg.subscriptionKey,
     'Content-Type': 'application/json',
@@ -87,8 +96,8 @@ async function callMomoRequestToPay(cfg, token, { internalReference, order, paye
     method: 'POST',
     headers,
     body: JSON.stringify({
-      amount: formattedAmount,
-      currency: sandboxCurrency,
+      amount: String(amount),
+      currency: gatewayCurrency,
       externalId: order.order_number,
       payer: {
         partyIdType: 'MSISDN',
@@ -100,8 +109,7 @@ async function callMomoRequestToPay(cfg, token, { internalReference, order, paye
   });
 
   if (res.status !== 202 && !res.ok) {
-    const body = await res.text();
-    throw httpError(502, `MTN MoMo request-to-pay failed (${res.status}): ${body || 'upstream error'}`);
+    throw httpError(502, `MTN MoMo request-to-pay rejected (${res.status}).`);
   }
 }
 
@@ -116,8 +124,7 @@ async function callMomoPaymentStatus(cfg, token, referenceId) {
   });
 
   if (!res.ok) {
-    const body = await res.text();
-    throw httpError(502, `MTN MoMo status check failed (${res.status}): ${body || 'upstream error'}`);
+    throw httpError(502, `MTN MoMo status check failed (${res.status}).`);
   }
   return res.json();
 }
@@ -127,118 +134,6 @@ function mapMtnStatusToInternal(rawStatus) {
   if (upper === 'SUCCESSFUL') return 'successful';
   if (['FAILED', 'REJECTED', 'EXPIRED', 'TIMEOUT'].includes(upper)) return 'failed';
   return 'waiting_for_approval';
-}
-
-async function savePaymentAndSyncOrder({
-  order,
-  payerPhone,
-  status,
-  internalReference,
-  externalReference,
-  payload,
-}) {
-  const client = await db.pool.connect();
-  try {
-    await client.query('BEGIN');
-
-    const existing = await client.query(
-      'SELECT id FROM public.payments WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1',
-      [order.id]
-    );
-
-    if (existing.rows[0]) {
-      await client.query(
-        `UPDATE public.payments
-         SET internal_reference = $1,
-             external_reference = COALESCE($2, external_reference),
-             provider = 'mtn_momo'::public.payment_provider,
-             payer_phone = $3,
-             amount = $4,
-             currency = $5,
-             status = $6::public.payment_status,
-             raw_webhook_payload = $7::jsonb,
-             updated_at = NOW()
-         WHERE id = $8`,
-        [
-          internalReference,
-          externalReference || null,
-          payerPhone,
-          order.total_amount,
-          order.currency,
-          status,
-          JSON.stringify(payload || {}),
-          existing.rows[0].id,
-        ]
-      );
-    } else {
-      await client.query(
-        `INSERT INTO public.payments (
-           order_id, internal_reference, external_reference, provider,
-           payer_phone, amount, currency, status, raw_webhook_payload
-         ) VALUES ($1, $2, $3, 'mtn_momo'::public.payment_provider, $4, $5, $6, $7::public.payment_status, $8::jsonb)`,
-        [
-          order.id,
-          internalReference,
-          externalReference || null,
-          payerPhone,
-          order.total_amount,
-          order.currency,
-          status,
-          JSON.stringify(payload || {}),
-        ]
-      );
-    }
-
-    await client.query(
-      `UPDATE public.orders
-       SET payment_provider = 'mtn_momo'::public.payment_provider,
-           payment_status = $1::public.payment_status,
-           updated_at = NOW()
-       WHERE id = $2`,
-      [status, order.id]
-    );
-
-    await client.query('COMMIT');
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
-}
-
-function buildResponse({ mode, status, order, payerPhone, internalReference, externalReference, message }) {
-  return {
-    mode,
-    status,
-    order_id: order.id,
-    order_number: order.order_number,
-    amount: Number(order.total_amount),
-    currency: order.currency,
-    payer_phone: payerPhone,
-    internal_reference: internalReference,
-    external_reference: externalReference || null,
-    message,
-  };
-}
-
-async function getCustomerOrder(orderId, userId) {
-  const { rows } = await db.query(
-    'SELECT * FROM public.orders WHERE id = $1 AND customer_id = $2 LIMIT 1',
-    [orderId, userId]
-  );
-  if (!rows[0]) {
-    throw httpError(404, 'Order not found for this customer account.');
-  }
-  return rows[0];
-}
-
-async function getLatestOrderPayment(orderId) {
-  const { rows } = await db.query(
-    'SELECT * FROM public.payments WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1',
-    [orderId]
-  );
-  return rows[0] || null;
 }
 
 async function initiateMomoSandbox({ userId, orderId, payerPhone }) {
@@ -253,7 +148,8 @@ async function initiateMomoSandbox({ userId, orderId, payerPhone }) {
   const existingPayment = await getLatestOrderPayment(order.id);
   if (order.payment_status === 'successful' && existingPayment) {
     const mode = existingPayment.raw_webhook_payload?.mode || (cfg.hasLiveSandboxCredentials ? 'mtn_sandbox' : 'sandbox_simulator');
-    return buildResponse({
+    return buildSandboxResponse({
+      provider: 'mtn_momo',
       mode,
       status: 'successful',
       order,
@@ -264,29 +160,47 @@ async function initiateMomoSandbox({ userId, orderId, payerPhone }) {
     });
   }
 
+  if (isWithinInitiateCooldown(existingPayment, 'mtn_momo', normalizedPhone)) {
+    const mode = existingPayment.raw_webhook_payload?.mode || (cfg.hasLiveSandboxCredentials ? 'mtn_sandbox' : 'sandbox_simulator');
+    return buildSandboxResponse({
+      provider: 'mtn_momo',
+      mode,
+      status: 'waiting_for_approval',
+      order,
+      payerPhone: existingPayment.payer_phone,
+      internalReference: existingPayment.internal_reference,
+      externalReference: existingPayment.external_reference,
+      message: `Payment prompt already active for ${normalizedPhone}. Please approve or check status.`,
+    });
+  }
+
   if (!cfg.hasLiveSandboxCredentials && !cfg.allowSimulation) {
     throw httpError(503, 'MTN MoMo API credentials are not configured and sandbox simulation is disabled.');
   }
 
-  const internalReference = crypto.randomUUID();
+  const referenceId = crypto.randomUUID();
+  const internalReference =
+    existingPayment?.internal_reference || `MOMO-${order.order_number}-${referenceId.slice(0, 8)}`;
   const mode = cfg.hasLiveSandboxCredentials ? 'mtn_sandbox' : 'sandbox_simulator';
 
   if (mode === 'mtn_sandbox') {
     const token = await fetchMomoAccessToken(cfg);
     await callMomoRequestToPay(cfg, token, {
-      internalReference,
+      referenceId,
       order,
       payerPhone: normalizedPhone,
     });
   }
 
   await savePaymentAndSyncOrder({
+    provider: 'mtn_momo',
     order,
     payerPhone: normalizedPhone,
     status: 'waiting_for_approval',
     internalReference,
-    externalReference: null,
+    externalReference: referenceId,
     payload: {
+      provider: 'mtn_momo',
       mode,
       environment: cfg.targetEnv,
       initiated_at: new Date().toISOString(),
@@ -296,16 +210,17 @@ async function initiateMomoSandbox({ userId, orderId, payerPhone }) {
 
   const message =
     mode === 'mtn_sandbox'
-      ? `MTN MoMo sandbox prompt sent for ${normalizedPhone}. Approve on sandbox or tap Check Status.`
+      ? `MTN MoMo prompt sent for ${normalizedPhone}. Approve on device or tap Check Status.`
       : `Sandbox MoMo prompt ready for ${normalizedPhone}. Use Check Status or Approve/Decline in the sandbox widget.`;
 
-  return buildResponse({
+  return buildSandboxResponse({
+    provider: 'mtn_momo',
     mode,
     status: 'waiting_for_approval',
     order,
     payerPhone: normalizedPhone,
     internalReference,
-    externalReference: null,
+    externalReference: referenceId,
     message,
   });
 }
@@ -325,19 +240,35 @@ async function checkMomoSandboxStatus({ userId, orderId }) {
   let externalReference = payment.external_reference;
   let message =
     nextStatus === 'successful'
-      ? 'Payment confirmed via MTN MoMo Sandbox.'
+      ? 'Payment confirmed via MTN MoMo.'
       : nextStatus === 'failed'
         ? 'MTN MoMo payment was declined or failed.'
         : 'Waiting for customer approval on MTN MoMo.';
 
-  if (nextStatus === 'waiting_for_approval' && mode === 'mtn_sandbox' && cfg.hasLiveSandboxCredentials) {
+  if (
+    nextStatus === 'waiting_for_approval' &&
+    mode === 'mtn_sandbox' &&
+    cfg.hasLiveSandboxCredentials &&
+    payment.external_reference
+  ) {
     const token = await fetchMomoAccessToken(cfg);
-    const remote = await callMomoPaymentStatus(cfg, token, payment.internal_reference);
+    const remote = await callMomoPaymentStatus(cfg, token, payment.external_reference);
     nextStatus = mapMtnStatusToInternal(remote.status);
+
+    if (nextStatus === 'successful') {
+      verifyGatewayAmountAndCurrency({
+        remoteAmount: remote.amount,
+        remoteCurrency: remote.currency,
+        expectedAmount: formatChargeAmount(order.total_amount),
+        expectedCurrency: cfg.targetEnv === 'sandbox' ? 'EUR' : order.currency,
+      });
+    }
+
     externalReference = remote.financialTransactionId || externalReference;
 
     if (nextStatus !== payment.status || externalReference !== payment.external_reference) {
       await savePaymentAndSyncOrder({
+        provider: 'mtn_momo',
         order,
         payerPhone: payment.payer_phone || order.delivery_phone,
         status: nextStatus,
@@ -345,6 +276,7 @@ async function checkMomoSandboxStatus({ userId, orderId }) {
         externalReference,
         payload: {
           ...(payment.raw_webhook_payload || {}),
+          provider: 'mtn_momo',
           mode,
           last_polled_at: new Date().toISOString(),
           mtn_response: remote,
@@ -353,17 +285,18 @@ async function checkMomoSandboxStatus({ userId, orderId }) {
     }
 
     if (nextStatus === 'successful') {
-      message = 'Payment approved by MTN MoMo Sandbox.';
+      message = 'Payment approved by MTN MoMo.';
     } else if (nextStatus === 'failed') {
-      message = `MTN MoMo Sandbox reported failure${remote.reason ? `: ${remote.reason}` : '.'}`;
+      message = `MTN MoMo reported failure${remote.reason ? `: ${remote.reason}` : '.'}`;
     } else {
-      message = 'MTN MoMo Sandbox still reports PENDING approval.';
+      message = 'MTN MoMo still reports PENDING approval.';
     }
   } else if (nextStatus === 'waiting_for_approval' && mode !== 'mtn_sandbox') {
     mode = 'sandbox_simulator';
   }
 
-  return buildResponse({
+  return buildSandboxResponse({
+    provider: 'mtn_momo',
     mode,
     status: nextStatus,
     order,
@@ -376,8 +309,8 @@ async function checkMomoSandboxStatus({ userId, orderId }) {
 
 async function simulateMomoSandboxConfirm({ userId, orderId, outcome }) {
   const cfg = getMomoConfig();
-  if (cfg.targetEnv !== 'sandbox' || !cfg.allowSimulation) {
-    throw httpError(403, 'Sandbox payment simulation is disabled outside sandbox mode.');
+  if (!cfg.allowSimulation) {
+    throw httpError(403, 'Sandbox payment simulation is disabled.');
   }
   if (outcome !== 'successful' && outcome !== 'failed') {
     throw httpError(400, "outcome must be 'successful' or 'failed'.");
@@ -388,12 +321,16 @@ async function simulateMomoSandboxConfirm({ userId, orderId, outcome }) {
   if (!payment) {
     throw httpError(404, 'Initiate an MTN MoMo payment before simulating an outcome.');
   }
+  if (payment.raw_webhook_payload?.mode === 'mtn_sandbox') {
+    throw httpError(403, 'Cannot simulate outcome for a live gateway payment request.');
+  }
 
   if (order.payment_status === 'successful') {
     if (outcome === 'failed') {
       throw httpError(409, 'Completed payments cannot be reverted to failed.');
     }
-    return buildResponse({
+    return buildSandboxResponse({
+      provider: 'mtn_momo',
       mode: 'sandbox_simulator',
       status: 'successful',
       order,
@@ -410,6 +347,7 @@ async function simulateMomoSandboxConfirm({ userId, orderId, outcome }) {
       : payment.external_reference;
 
   await savePaymentAndSyncOrder({
+    provider: 'mtn_momo',
     order,
     payerPhone: payment.payer_phone || order.delivery_phone,
     status: outcome,
@@ -417,13 +355,15 @@ async function simulateMomoSandboxConfirm({ userId, orderId, outcome }) {
     externalReference,
     payload: {
       ...(payment.raw_webhook_payload || {}),
+      provider: 'mtn_momo',
       mode: 'sandbox_simulator',
       simulated_outcome: outcome,
       simulated_at: new Date().toISOString(),
     },
   });
 
-  return buildResponse({
+  return buildSandboxResponse({
+    provider: 'mtn_momo',
     mode: 'sandbox_simulator',
     status: outcome,
     order,
@@ -442,4 +382,3 @@ module.exports = {
   checkMomoSandboxStatus,
   simulateMomoSandboxConfirm,
 };
-

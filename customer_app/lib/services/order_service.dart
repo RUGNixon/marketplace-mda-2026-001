@@ -4,6 +4,7 @@ import '../models/order_model.dart';
 
 class MomoPaymentResult {
   const MomoPaymentResult({
+    this.provider = 'mtn_momo',
     required this.mode,
     required this.status,
     required this.orderNumber,
@@ -17,6 +18,7 @@ class MomoPaymentResult {
 
   factory MomoPaymentResult.fromJson(Map<String, dynamic> json) {
     return MomoPaymentResult(
+      provider: json['provider']?.toString() ?? 'mtn_momo',
       mode: json['mode']?.toString() ?? 'sandbox_simulator',
       status: json['status']?.toString() ?? 'waiting_for_approval',
       orderNumber: json['order_number']?.toString() ?? '',
@@ -29,6 +31,7 @@ class MomoPaymentResult {
     );
   }
 
+  final String provider;
   final String mode;
   final String status;
   final String orderNumber;
@@ -39,6 +42,7 @@ class MomoPaymentResult {
   final String? externalReference;
   final String message;
 
+  bool get isAirtel => provider == 'airtel_money';
   bool get isSuccessful => status == 'successful';
   bool get isFailed => status == 'failed';
   bool get isWaiting => status == 'waiting_for_approval' || status == 'pending';
@@ -137,70 +141,163 @@ class OrderService {
         .toList();
   }
 
-  Future<MomoPaymentResult> initiateMomoSandbox({
+  Future<MomoPaymentResult> _initiateSandbox({
+    required String provider,
+    required String edgeFunctionName,
     required String orderId,
     required String payerPhone,
   }) async {
     if (AppConfig.useExpressBackend) {
       final res = await _api.express.post<Map<String, dynamic>>(
         '/orders/me/$orderId/pay',
-        data: {'provider': 'mtn_momo', 'payer_phone': payerPhone.trim()},
+        data: {'provider': provider, 'payer_phone': payerPhone.trim()},
       );
-      return MomoPaymentResult.fromJson(res.data ?? const {});
+      return MomoPaymentResult.fromJson({
+        'provider': provider,
+        ...?res.data,
+      });
     }
 
     final res = await _api.supabase.post<Map<String, dynamic>>(
-      '${AppConfig.supabaseUrl}/functions/v1/momo-collection-sandbox',
+      '${AppConfig.supabaseUrl}/functions/v1/$edgeFunctionName',
       data: {
         'action': 'initiate',
         'order_id': orderId,
         'payer_phone': payerPhone.trim(),
       },
     );
-    return MomoPaymentResult.fromJson(res.data ?? const {});
+    return MomoPaymentResult.fromJson({
+      'provider': provider,
+      ...?res.data,
+    });
   }
 
-  Future<MomoPaymentResult> checkMomoSandboxStatus({
+  Future<MomoPaymentResult> _checkSandboxStatus({
+    required String provider,
+    required String edgeFunctionName,
     required String orderId,
   }) async {
     if (AppConfig.useExpressBackend) {
       final res = await _api.express.get<Map<String, dynamic>>(
         '/orders/me/$orderId/pay/status',
+        queryParameters: {'provider': provider},
       );
-      return MomoPaymentResult.fromJson(res.data ?? const {});
+      return MomoPaymentResult.fromJson({
+        'provider': provider,
+        ...?res.data,
+      });
     }
 
     final res = await _api.supabase.post<Map<String, dynamic>>(
-      '${AppConfig.supabaseUrl}/functions/v1/momo-collection-sandbox',
+      '${AppConfig.supabaseUrl}/functions/v1/$edgeFunctionName',
       data: {
         'action': 'status',
         'order_id': orderId,
       },
     );
-    return MomoPaymentResult.fromJson(res.data ?? const {});
+    return MomoPaymentResult.fromJson({
+      'provider': provider,
+      ...?res.data,
+    });
   }
 
-  Future<MomoPaymentResult> simulateMomoSandboxOutcome({
+  Future<MomoPaymentResult> _simulateSandboxOutcome({
+    required String provider,
+    required String edgeFunctionName,
     required String orderId,
     required String outcome,
   }) async {
     if (AppConfig.useExpressBackend) {
       final res = await _api.express.post<Map<String, dynamic>>(
         '/orders/me/$orderId/pay/simulate',
-        data: {'outcome': outcome},
+        data: {'provider': provider, 'outcome': outcome},
       );
-      return MomoPaymentResult.fromJson(res.data ?? const {});
+      return MomoPaymentResult.fromJson({
+        'provider': provider,
+        ...?res.data,
+      });
     }
 
     final res = await _api.supabase.post<Map<String, dynamic>>(
-      '${AppConfig.supabaseUrl}/functions/v1/momo-collection-sandbox',
+      '${AppConfig.supabaseUrl}/functions/v1/$edgeFunctionName',
       data: {
         'action': 'simulate_confirm',
         'order_id': orderId,
         'outcome': outcome,
       },
     );
-    return MomoPaymentResult.fromJson(res.data ?? const {});
+    return MomoPaymentResult.fromJson({
+      'provider': provider,
+      ...?res.data,
+    });
+  }
+
+  Future<MomoPaymentResult> initiateMomoSandbox({
+    required String orderId,
+    required String payerPhone,
+  }) {
+    return _initiateSandbox(
+      provider: 'mtn_momo',
+      edgeFunctionName: 'momo-collection-sandbox',
+      orderId: orderId,
+      payerPhone: payerPhone,
+    );
+  }
+
+  Future<MomoPaymentResult> checkMomoSandboxStatus({
+    required String orderId,
+  }) {
+    return _checkSandboxStatus(
+      provider: 'mtn_momo',
+      edgeFunctionName: 'momo-collection-sandbox',
+      orderId: orderId,
+    );
+  }
+
+  Future<MomoPaymentResult> simulateMomoSandboxOutcome({
+    required String orderId,
+    required String outcome,
+  }) {
+    return _simulateSandboxOutcome(
+      provider: 'mtn_momo',
+      edgeFunctionName: 'momo-collection-sandbox',
+      orderId: orderId,
+      outcome: outcome,
+    );
+  }
+
+  Future<MomoPaymentResult> initiateAirtelSandbox({
+    required String orderId,
+    required String payerPhone,
+  }) {
+    return _initiateSandbox(
+      provider: 'airtel_money',
+      edgeFunctionName: 'airtel-collection-sandbox',
+      orderId: orderId,
+      payerPhone: payerPhone,
+    );
+  }
+
+  Future<MomoPaymentResult> checkAirtelSandboxStatus({
+    required String orderId,
+  }) {
+    return _checkSandboxStatus(
+      provider: 'airtel_money',
+      edgeFunctionName: 'airtel-collection-sandbox',
+      orderId: orderId,
+    );
+  }
+
+  Future<MomoPaymentResult> simulateAirtelSandboxOutcome({
+    required String orderId,
+    required String outcome,
+  }) {
+    return _simulateSandboxOutcome(
+      provider: 'airtel_money',
+      edgeFunctionName: 'airtel-collection-sandbox',
+      orderId: orderId,
+      outcome: outcome,
+    );
   }
 
   Future<String> triggerPaymentPlaceholder({

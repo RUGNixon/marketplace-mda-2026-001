@@ -112,7 +112,7 @@ router.post('/supplier/me', authenticate, requireRole('supplier'), attachSupplie
       images = [],
     } = req.body;
 
-    if (!name || price === undefined || Number(price) < 0) {
+    if (!name || price === undefined || !Number.isFinite(Number(price)) || Number(price) < 0) {
       return res.status(400).json({ error: 'Valid name and non-negative price are required' });
     }
 
@@ -166,6 +166,12 @@ router.patch('/supplier/me/:id', authenticate, requireRole('supplier'), attachSu
     }
 
     const { category_id, name, slug, sku, description, unit, price, stock_quantity, is_active, resubmit } = req.body;
+    if (price !== undefined && (!Number.isFinite(Number(price)) || Number(price) < 0)) {
+      return res.status(400).json({ error: 'price must be a non-negative number' });
+    }
+    if (stock_quantity !== undefined && (!Number.isFinite(Number(stock_quantity)) || Number(stock_quantity) < 0)) {
+      return res.status(400).json({ error: 'stock_quantity must be a non-negative number' });
+    }
     const { rows } = await db.query(
       `UPDATE public.products
        SET category_id = COALESCE($1, category_id),
@@ -204,8 +210,11 @@ router.patch('/supplier/me/:id', authenticate, requireRole('supplier'), attachSu
 
 router.patch('/supplier/me/:id/stock', authenticate, requireRole('supplier'), attachSupplierProfile, async (req, res, next) => {
   try {
+    if (!['pending', 'approved'].includes(req.supplier.status)) {
+      return res.status(403).json({ error: 'Suspended or rejected suppliers cannot modify stock' });
+    }
     const { stock_quantity } = req.body;
-    if (stock_quantity === undefined || Number(stock_quantity) < 0) {
+    if (stock_quantity === undefined || !Number.isFinite(Number(stock_quantity)) || Number(stock_quantity) < 0) {
       return res.status(400).json({ error: 'Non-negative stock_quantity is required' });
     }
 
@@ -225,6 +234,9 @@ router.patch('/supplier/me/:id/stock', authenticate, requireRole('supplier'), at
 
 router.delete('/supplier/me/:id', authenticate, requireRole('supplier'), attachSupplierProfile, async (req, res, next) => {
   try {
+    if (!['pending', 'approved'].includes(req.supplier.status)) {
+      return res.status(403).json({ error: 'Suspended or rejected suppliers cannot delete products' });
+    }
     const { rowCount } = await db.query(
       'DELETE FROM public.products WHERE id = $1 AND supplier_id = $2',
       [req.params.id, req.supplier.id]

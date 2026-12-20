@@ -95,6 +95,32 @@ class OrderProvider extends ChangeNotifier {
     );
   }
 
+  Future<MomoPaymentResult> initiateAirtelSandbox({
+    required String orderId,
+    required String payerPhone,
+  }) {
+    return _orderService.initiateAirtelSandbox(
+      orderId: orderId,
+      payerPhone: payerPhone,
+    );
+  }
+
+  Future<MomoPaymentResult> checkAirtelSandboxStatus({
+    required String orderId,
+  }) {
+    return _orderService.checkAirtelSandboxStatus(orderId: orderId);
+  }
+
+  Future<MomoPaymentResult> simulateAirtelSandboxOutcome({
+    required String orderId,
+    required String outcome,
+  }) {
+    return _orderService.simulateAirtelSandboxOutcome(
+      orderId: orderId,
+      outcome: outcome,
+    );
+  }
+
   Future<String> makePaymentPlaceholder({
     required String orderId,
     required String provider,

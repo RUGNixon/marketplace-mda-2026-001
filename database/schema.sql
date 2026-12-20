@@ -436,6 +436,24 @@ CREATE TRIGGER on_auth_user_created
     AFTER INSERT ON auth.users
     FOR EACH ROW EXECUTE FUNCTION private.handle_new_auth_user();
 
+-- Reliable helper to detect true backend/service_role sessions even inside SECURITY DEFINER functions
+CREATE OR REPLACE FUNCTION private.is_privileged_db_session()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SET search_path = ''
+AS $$
+  SELECT COALESCE((SELECT auth.role()), '') = 'service_role'
+      OR COALESCE(current_setting('role', true), '') = 'service_role'
+      OR (
+        COALESCE((SELECT auth.role()), '') NOT IN ('authenticated', 'anon')
+        AND COALESCE(current_setting('role', true), 'none') NOT IN ('authenticated', 'anon')
+        AND session_user IN ('postgres', 'supabase_admin')
+      );
+$$;
+
+REVOKE ALL ON FUNCTION private.is_privileged_db_session() FROM PUBLIC, anon, authenticated;
+
 -- Guard privileged columns against non-admin/non-service updates via Data API
 CREATE OR REPLACE FUNCTION private.guard_user_privileged_columns()
 RETURNS TRIGGER
@@ -444,7 +462,15 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 BEGIN
-    IF current_user IN ('postgres', 'service_role', 'supabase_admin') OR private.is_admin() THEN
+    IF private.is_privileged_db_session() OR private.is_admin() THEN
+        RETURN NEW;
+    END IF;
+
+    IF current_setting('app.trusted_rpc', true) = 'register_supplier_profile'
+       AND OLD.role = 'customer'::public.user_role
+       AND NEW.role = 'supplier'::public.user_role
+       AND NEW.is_active IS NOT DISTINCT FROM OLD.is_active
+       AND NEW.auth_user_id IS NOT DISTINCT FROM OLD.auth_user_id THEN
         RETURN NEW;
     END IF;
 
@@ -471,7 +497,18 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 BEGIN
-    IF current_user IN ('postgres', 'service_role', 'supabase_admin') OR private.is_admin() THEN
+    IF private.is_privileged_db_session() OR private.is_admin() THEN
+        RETURN NEW;
+    END IF;
+
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.status <> 'pending'::public.supplier_status
+           OR NEW.reviewed_by IS NOT NULL
+           OR NEW.reviewed_at IS NOT NULL
+           OR NEW.rejection_reason IS NOT NULL
+           OR NEW.suspension_reason IS NOT NULL THEN
+            RAISE EXCEPTION 'New supplier profiles must start in pending status';
+        END IF;
         RETURN NEW;
     END IF;
 
@@ -491,7 +528,7 @@ $$;
 REVOKE ALL ON FUNCTION private.guard_supplier_moderation_columns() FROM PUBLIC, anon, authenticated;
 
 CREATE TRIGGER trg_supplier_profiles_guard_moderation
-    BEFORE UPDATE ON public.supplier_profiles
+    BEFORE INSERT OR UPDATE ON public.supplier_profiles
     FOR EACH ROW EXECUTE FUNCTION private.guard_supplier_moderation_columns();
 
 CREATE OR REPLACE FUNCTION private.guard_product_moderation_columns()
@@ -501,11 +538,21 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 BEGIN
-    IF current_user IN ('postgres', 'service_role', 'supabase_admin') OR private.is_admin() THEN
+    IF private.is_privileged_db_session() OR private.is_admin() THEN
         RETURN NEW;
     END IF;
 
-    -- Suppliers may resubmit a rejected product back to 'pending', but cannot self-approve
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.status <> 'pending'::public.product_status
+           OR NEW.reviewed_by IS NOT NULL
+           OR NEW.reviewed_at IS NOT NULL
+           OR NEW.rejection_reason IS NOT NULL THEN
+            RAISE EXCEPTION 'New products must be submitted with pending moderation status';
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    -- Suppliers may resubmit a rejected product back to 'pending', or archive, but cannot self-approve
     IF NEW.status IS DISTINCT FROM OLD.status THEN
         IF NOT (OLD.status = 'rejected' AND NEW.status = 'pending')
            AND NOT (NEW.status = 'archived') THEN
@@ -527,7 +574,7 @@ $$;
 REVOKE ALL ON FUNCTION private.guard_product_moderation_columns() FROM PUBLIC, anon, authenticated;
 
 CREATE TRIGGER trg_products_guard_moderation
-    BEFORE UPDATE ON public.products
+    BEFORE INSERT OR UPDATE ON public.products
     FOR EACH ROW EXECUTE FUNCTION private.guard_product_moderation_columns();
 
 CREATE OR REPLACE FUNCTION private.handle_sub_order_lifecycle()
@@ -537,12 +584,27 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 BEGIN
-    IF NOT (current_user IN ('postgres', 'service_role', 'supabase_admin') OR private.is_admin()) THEN
+    IF NOT (private.is_privileged_db_session() OR private.is_admin()) THEN
         IF NEW.order_id IS DISTINCT FROM OLD.order_id
            OR NEW.supplier_id IS DISTINCT FROM OLD.supplier_id
            OR NEW.sub_order_number IS DISTINCT FROM OLD.sub_order_number
-           OR NEW.subtotal IS DISTINCT FROM OLD.subtotal THEN
+           OR NEW.subtotal IS DISTINCT FROM OLD.subtotal
+           OR NEW.confirmed_at IS DISTINCT FROM OLD.confirmed_at
+           OR NEW.shipped_at IS DISTINCT FROM OLD.shipped_at
+           OR NEW.delivered_at IS DISTINCT FROM OLD.delivered_at
+           OR NEW.cancelled_at IS DISTINCT FROM OLD.cancelled_at THEN
             RAISE EXCEPTION 'Immutable sub-order fields cannot be modified';
+        END IF;
+
+        IF NEW.status IS DISTINCT FROM OLD.status THEN
+            IF OLD.status IN ('delivered', 'cancelled') THEN
+                RAISE EXCEPTION 'Cannot change status of a completed or cancelled sub-order';
+            END IF;
+            IF (OLD.status = 'shipped' AND NEW.status <> 'delivered')
+               OR (OLD.status = 'processing' AND NEW.status IN ('pending', 'confirmed'))
+               OR (OLD.status = 'confirmed' AND NEW.status = 'pending') THEN
+                RAISE EXCEPTION 'Invalid sub-order status transition from % to %', OLD.status, NEW.status;
+            END IF;
         END IF;
     END IF;
 
@@ -553,8 +615,8 @@ BEGIN
             NEW.shipped_at = NOW();
         ELSIF NEW.status = 'delivered' AND NEW.delivered_at IS NULL THEN
             NEW.delivered_at = NOW();
-        ELSIF NEW.status = 'cancelled' AND NEW.cancelled_at IS NULL THEN
-            NEW.cancelled_at = NOW();
+        ELSIF NEW.status = 'cancelled' AND OLD.status <> 'cancelled' THEN
+            NEW.cancelled_at = COALESCE(NEW.cancelled_at, NOW());
             -- Restore product stock atomically on cancellation
             UPDATE public.products p
             SET stock_quantity = p.stock_quantity + oi.quantity
@@ -663,7 +725,7 @@ DECLARE
     v_sub_idx INTEGER := 0;
     v_internal_ref VARCHAR(100);
 BEGIN
-    IF current_user NOT IN ('postgres', 'service_role', 'supabase_admin') THEN
+    IF NOT private.is_privileged_db_session() THEN
         v_caller_id := private.current_app_user_id();
         IF v_caller_id IS NULL OR v_caller_id <> p_customer_id THEN
             RAISE EXCEPTION 'Unauthorized checkout attempt';
@@ -888,7 +950,17 @@ CREATE POLICY supplier_profiles_own_or_admin_read ON public.supplier_profiles
 
 CREATE POLICY supplier_profiles_insert_own ON public.supplier_profiles
     FOR INSERT TO authenticated
-    WITH CHECK (user_id = (SELECT private.current_app_user_id()) OR (SELECT private.is_admin()));
+    WITH CHECK (
+        (
+            user_id = (SELECT private.current_app_user_id())
+            AND status = 'pending'::public.supplier_status
+            AND reviewed_by IS NULL
+            AND reviewed_at IS NULL
+            AND rejection_reason IS NULL
+            AND suspension_reason IS NULL
+        )
+        OR (SELECT private.is_admin())
+    );
 
 CREATE POLICY supplier_profiles_update_own_or_admin ON public.supplier_profiles
     FOR UPDATE TO authenticated
@@ -931,7 +1003,16 @@ CREATE POLICY products_supplier_or_admin_read ON public.products
 
 CREATE POLICY products_supplier_or_admin_insert ON public.products
     FOR INSERT TO authenticated
-    WITH CHECK (supplier_id = (SELECT private.current_supplier_id()) OR (SELECT private.is_admin()));
+    WITH CHECK (
+        (
+            supplier_id = (SELECT private.current_supplier_id())
+            AND status = 'pending'::public.product_status
+            AND reviewed_by IS NULL
+            AND reviewed_at IS NULL
+            AND rejection_reason IS NULL
+        )
+        OR (SELECT private.is_admin())
+    );
 
 CREATE POLICY products_supplier_or_admin_update ON public.products
     FOR UPDATE TO authenticated
@@ -1077,12 +1158,14 @@ CREATE POLICY device_tokens_own_all ON public.device_tokens
 -- ==========================================
 -- 12. SUPABASE STORAGE BUCKETS & POLICIES
 -- ==========================================
-INSERT INTO storage.buckets (id, name, public)
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES
-    ('product-images', 'product-images', TRUE),
-    ('supplier-logos', 'supplier-logos', TRUE),
-    ('category-images', 'category-images', TRUE)
-ON CONFLICT (id) DO NOTHING;
+    ('product-images', 'product-images', TRUE, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp']),
+    ('supplier-logos', 'supplier-logos', TRUE, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp']),
+    ('category-images', 'category-images', TRUE, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp'])
+ON CONFLICT (id) DO UPDATE
+SET file_size_limit = EXCLUDED.file_size_limit,
+    allowed_mime_types = EXCLUDED.allowed_mime_types;
 
 -- Public read for catalog/storefront assets
 CREATE POLICY storage_marketplace_public_read ON storage.objects

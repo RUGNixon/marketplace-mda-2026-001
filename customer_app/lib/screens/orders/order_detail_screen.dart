@@ -8,6 +8,7 @@ import '../../models/order_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/notification_provider.dart';
 import '../../providers/order_provider.dart';
+import '../../widgets/airtel_collection_widget.dart';
 import '../../widgets/momo_collection_widget.dart';
 import '../../widgets/status_badge.dart';
 
@@ -22,7 +23,6 @@ class OrderDetailScreen extends StatefulWidget {
 
 class _OrderDetailScreenState extends State<OrderDetailScreen> {
   String _selectedProvider = 'mtn_momo';
-  bool _paying = false;
 
   @override
   void initState() {
@@ -34,57 +34,40 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Future<void> _handleMakePayment() async {
-    if (_selectedProvider == 'mtn_momo') {
-      final orderProvider = context.read<OrderProvider>();
-      final notifProvider = context.read<NotificationProvider>();
-      final uid = context.read<AuthProvider>().user?.id;
-      final momoRes = await MomoCollectionSandboxSheet.show(
-        context,
-        orderId: widget.order.id,
-        orderNumber: widget.order.orderNumber,
-        amount: widget.order.totalAmount,
-        currency: widget.order.currency,
-        initialPhone: widget.order.deliveryPhone,
-      );
-      if (!mounted) return;
-      if (uid != null) {
-        await Future.wait([
-          orderProvider.loadOrders(uid),
-          notifProvider.loadNotifications(uid),
-        ]);
-      }
-      if (!mounted) return;
-      if (momoRes != null && momoRes.message.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(momoRes.message)),
-        );
-      }
-      return;
-    }
+    final orderProvider = context.read<OrderProvider>();
+    final notifProvider = context.read<NotificationProvider>();
+    final uid = context.read<AuthProvider>().user?.id;
 
-    setState(() => _paying = true);
-    try {
-      final msg = await context.read<OrderProvider>().makePaymentPlaceholder(
+    final sandboxRes = _selectedProvider == 'mtn_momo'
+        ? await MomoCollectionSandboxSheet.show(
+            context,
             orderId: widget.order.id,
-            provider: _selectedProvider,
-            payerPhone: widget.order.deliveryPhone,
+            orderNumber: widget.order.orderNumber,
+            amount: widget.order.totalAmount,
+            currency: widget.order.currency,
+            initialPhone: widget.order.deliveryPhone,
+          )
+        : await AirtelCollectionSandboxSheet.show(
+            context,
+            orderId: widget.order.id,
+            orderNumber: widget.order.orderNumber,
+            amount: widget.order.totalAmount,
+            currency: widget.order.currency,
+            initialPhone: widget.order.deliveryPhone,
           );
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Airtel Money'),
-          content: Text(msg),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('OK'),
-            ),
-          ],
-        ),
+
+    if (!mounted) return;
+    if (uid != null) {
+      await Future.wait([
+        orderProvider.loadOrders(uid),
+        notifProvider.loadNotifications(uid),
+      ]);
+    }
+    if (!mounted) return;
+    if (sandboxRes != null && sandboxRes.message.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(sandboxRes.message)),
       );
-    } finally {
-      if (mounted) setState(() => _paying = false);
     }
   }
 
@@ -221,7 +204,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                             ),
                             const SizedBox(height: 12),
                             FilledButton.icon(
-                              onPressed: _paying ? null : _handleMakePayment,
+                              onPressed: _handleMakePayment,
                               style: FilledButton.styleFrom(
                                 backgroundColor:
                                     _selectedProvider == 'mtn_momo'

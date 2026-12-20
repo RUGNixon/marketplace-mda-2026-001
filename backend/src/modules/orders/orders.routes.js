@@ -2,6 +2,17 @@ const express = require('express');
 const db = require('../../config/db');
 const { authenticate, requireRole, attachSupplierProfile } = require('../../middleware/auth');
 const momoSandbox = require('../payments/momoSandbox.service');
+const airtelSandbox = require('../payments/airtelSandbox.service');
+const { getCustomerOrder, getLatestOrderPayment } = require('../payments/paymentSandbox.helpers');
+
+const VALID_SUB_ORDER_TRANSITIONS = {
+  pending: ['confirmed', 'processing', 'cancelled'],
+  confirmed: ['processing', 'shipped', 'cancelled'],
+  processing: ['shipped', 'delivered', 'cancelled'],
+  shipped: ['delivered'],
+  delivered: [],
+  cancelled: [],
+};
 
 const router = express.Router();
 
@@ -60,7 +71,7 @@ router.get('/me', authenticate, requireRole('customer'), async (req, res, next) 
   }
 });
 
-// Payment handoff: MTN MoMo uses Collection Sandbox; Airtel Money / Mock remain placeholder recording
+// Payment handoff: MTN MoMo and Airtel Money both use Collection Sandboxes; Mock remains placeholder
 router.post('/me/:orderId/pay', authenticate, requireRole('customer'), async (req, res, next) => {
   try {
     const { provider, payer_phone } = req.body;
@@ -70,6 +81,15 @@ router.post('/me/:orderId/pay', authenticate, requireRole('customer'), async (re
 
     if (provider === 'mtn_momo') {
       const result = await momoSandbox.initiateMomoSandbox({
+        userId: req.user.id,
+        orderId: req.params.orderId,
+        payerPhone: payer_phone,
+      });
+      return res.json(result);
+    }
+
+    if (provider === 'airtel_money') {
+      const result = await airtelSandbox.initiateAirtelSandbox({
         userId: req.user.id,
         orderId: req.params.orderId,
         payerPhone: payer_phone,
@@ -111,28 +131,54 @@ router.post('/me/:orderId/pay', authenticate, requireRole('customer'), async (re
   }
 });
 
-// Poll MTN MoMo Collection Sandbox status for a customer's order
+// Poll MTN MoMo or Airtel Money Collection Sandbox status for a customer's order
 router.get('/me/:orderId/pay/status', authenticate, requireRole('customer'), async (req, res, next) => {
   try {
-    const result = await momoSandbox.checkMomoSandboxStatus({
-      userId: req.user.id,
-      orderId: req.params.orderId,
-    });
+    await getCustomerOrder(req.params.orderId, req.user.id);
+    const requestedProvider = req.query.provider;
+    const latest = requestedProvider
+      ? null
+      : await getLatestOrderPayment(req.params.orderId);
+    const activeProvider = requestedProvider || latest?.provider || 'mtn_momo';
+
+    const result =
+      activeProvider === 'airtel_money'
+        ? await airtelSandbox.checkAirtelSandboxStatus({
+            userId: req.user.id,
+            orderId: req.params.orderId,
+          })
+        : await momoSandbox.checkMomoSandboxStatus({
+            userId: req.user.id,
+            orderId: req.params.orderId,
+          });
     return res.json(result);
   } catch (err) {
     return next(err);
   }
 });
 
-// Sandbox-only helper to approve or decline an initiated MTN MoMo test payment
+// Sandbox-only helper to approve or decline an initiated mobile money test payment
 router.post('/me/:orderId/pay/simulate', authenticate, requireRole('customer'), async (req, res, next) => {
   try {
-    const { outcome } = req.body || {};
-    const result = await momoSandbox.simulateMomoSandboxConfirm({
-      userId: req.user.id,
-      orderId: req.params.orderId,
-      outcome,
-    });
+    await getCustomerOrder(req.params.orderId, req.user.id);
+    const { outcome, provider: requestedProvider } = req.body || {};
+    const latest = requestedProvider
+      ? null
+      : await getLatestOrderPayment(req.params.orderId);
+    const activeProvider = requestedProvider || latest?.provider || 'mtn_momo';
+
+    const result =
+      activeProvider === 'airtel_money'
+        ? await airtelSandbox.simulateAirtelSandboxConfirm({
+            userId: req.user.id,
+            orderId: req.params.orderId,
+            outcome,
+          })
+        : await momoSandbox.simulateMomoSandboxConfirm({
+            userId: req.user.id,
+            orderId: req.params.orderId,
+            outcome,
+          });
     return res.json(result);
   } catch (err) {
     return next(err);
@@ -171,6 +217,9 @@ router.get('/supplier/me', authenticate, requireRole('supplier'), attachSupplier
 // Supplier updates only their own sub_order
 router.patch('/supplier/me/:subOrderId/status', authenticate, requireRole('supplier'), attachSupplierProfile, async (req, res, next) => {
   try {
+    if (req.supplier.status !== 'approved') {
+      return res.status(403).json({ error: 'Only approved active suppliers can update order fulfillment status' });
+    }
     const { status, tracking_number, cancellation_reason } = req.body;
     const allowed = ['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled'];
     if (!allowed.includes(status)) {
@@ -178,6 +227,22 @@ router.patch('/supplier/me/:subOrderId/status', authenticate, requireRole('suppl
     }
     if (status === 'cancelled' && !cancellation_reason?.trim()) {
       return res.status(400).json({ error: 'cancellation_reason is required when cancelling an order' });
+    }
+
+    const existingRes = await db.query(
+      'SELECT id, status FROM public.sub_orders WHERE id = $1 AND supplier_id = $2 LIMIT 1',
+      [req.params.subOrderId, req.supplier.id]
+    );
+    const current = existingRes.rows[0];
+    if (!current) return res.status(404).json({ error: 'Sub-order not found' });
+
+    if (current.status !== status) {
+      const nextStates = VALID_SUB_ORDER_TRANSITIONS[current.status] || [];
+      if (!nextStates.includes(status)) {
+        return res.status(409).json({
+          error: `Invalid order status transition from "${current.status}" to "${status}"`,
+        });
+      }
     }
 
     const { rows } = await db.query(

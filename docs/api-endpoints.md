@@ -42,10 +42,11 @@
 ## Orders (`/api/orders`)
 - `POST /api/orders/checkout` — Customer atomic checkout (`public.checkout_from_cart`), splitting cart into per-supplier `sub_orders`.
 - `GET /api/orders/me` — Customer order history with per-supplier sub-orders and items.
-- `POST /api/orders/me/:orderId/pay` — Initiate MTN MoMo Collection Sandbox request-to-pay (`mtn_momo`) or record Airtel Money payment selection (`airtel_money`, `mock`).
-- `GET /api/orders/me/:orderId/pay/status` — Poll MTN MoMo Collection Sandbox payment status and sync order payment state.
-- `POST /api/orders/me/:orderId/pay/simulate` — Sandbox-only helper (`MOMO_TARGET_ENVIRONMENT=sandbox`) to approve or decline an initiated sandbox payment test.
-- Supabase Edge Function `POST /functions/v1/momo-collection-sandbox` — Authenticated (`verify_jwt: true`) MTN MoMo Collection Sandbox widget handler (`initiate`, `status`, `simulate_confirm`) used when the mobile app talks directly to Supabase.
+- `POST /api/orders/me/:orderId/pay` — Initiate MTN MoMo or Airtel Money Collection Sandbox request-to-pay (`mtn_momo`, `airtel_money`, or `mock`).
+- `GET /api/orders/me/:orderId/pay/status` — Poll MTN MoMo or Airtel Money Collection Sandbox payment status and sync order payment state.
+- `POST /api/orders/me/:orderId/pay/simulate` — Sandbox-only helper (`MOMO_TARGET_ENVIRONMENT=sandbox` / `AIRTEL_ENV=sandbox`) to approve or decline an initiated sandbox payment test.
+- Supabase Edge Function `POST /functions/v1/momo-collection-sandbox` — Authenticated (`verify_jwt: true`) MTN MoMo Collection Sandbox widget handler (`initiate`, `status`, `simulate_confirm`).
+- Supabase Edge Function `POST /functions/v1/airtel-collection-sandbox` — Authenticated (`verify_jwt: true`) Airtel Money Collection Sandbox widget handler (`initiate`, `status`, `simulate_confirm`).
 - `GET /api/orders/supplier/me` — Supplier-isolated `sub_orders` + `order_items` (never exposes other suppliers' items or parent `orders.total_amount`).
 - `PATCH /api/orders/supplier/me/:subOrderId/status` — Supplier update own `sub_order` status, tracking number, or cancellation reason.
 - `GET /api/orders/admin` — Admin view of all marketplace orders and sub-orders.
