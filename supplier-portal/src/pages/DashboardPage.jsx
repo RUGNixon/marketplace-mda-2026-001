@@ -8,6 +8,7 @@ import {
   Package,
   RefreshCw,
   ShoppingBag,
+  Star,
 } from 'lucide-react'
 import { fetchSupplierDashboard, markNotificationRead } from '../api/supplierApi'
 import { StatusBadge } from '../components/StatusBadge'
@@ -35,6 +36,8 @@ export function DashboardPage() {
     pendingProducts: 0,
     rejectedProducts: 0,
     lowStockCount: 0,
+    storeRatingAvg: 0,
+    totalRatings: 0,
   }
 
   const handleMarkRead = async (id) => {
@@ -107,6 +110,21 @@ export function DashboardPage() {
           </div>
           <div className="kpi-value">{metrics.lowStockCount}</div>
           <div className="kpi-sub">Products with 5 or fewer units left</div>
+        </div>
+
+        <div className="card kpi-card">
+          <div className="kpi-top">
+            <span>Customer Rating</span>
+            <Star size={18} aria-hidden="true" />
+          </div>
+          <div className="kpi-value">
+            {metrics.totalRatings > 0 ? `${Number(metrics.storeRatingAvg).toFixed(1)} ★` : '—'}
+          </div>
+          <div className="kpi-sub">
+            {metrics.totalRatings > 0
+              ? `Across ${metrics.totalRatings} verified ${metrics.totalRatings === 1 ? 'review' : 'reviews'}`
+              : 'No product ratings received yet'}
+          </div>
         </div>
       </section>
 

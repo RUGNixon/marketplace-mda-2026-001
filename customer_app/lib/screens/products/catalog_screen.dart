@@ -93,6 +93,8 @@ class CatalogScreen extends StatelessWidget {
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: 'newest', child: Text('Newest')),
                       PopupMenuItem(
+                          value: 'rating_desc', child: Text('Top Rated')),
+                      PopupMenuItem(
                           value: 'price_asc',
                           child: Text('Price: Low to High')),
                       PopupMenuItem(

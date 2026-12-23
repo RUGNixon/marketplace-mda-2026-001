@@ -185,7 +185,7 @@ export async function fetchProducts({ status = 'all', categoryId = 'all', search
   let query = supabase
     .from('products')
     .select(
-      'id, supplier_id, category_id, name, slug, sku, description, unit, price, currency, stock_quantity, status, rejection_reason, reviewed_by, reviewed_at, is_active, created_at, supplier:supplier_id(id, user_id, business_name, status), category:category_id(id, name), images:product_images(id, image_url, is_primary, sort_order)'
+      'id, supplier_id, category_id, name, slug, sku, description, unit, price, currency, stock_quantity, rating_avg, rating_count, rating_1_count, rating_2_count, rating_3_count, rating_4_count, rating_5_count, status, rejection_reason, reviewed_by, reviewed_at, is_active, created_at, supplier:supplier_id(id, user_id, business_name, status), category:category_id(id, name), images:product_images(id, image_url, is_primary, sort_order)'
     )
     .order('created_at', { ascending: false })
 
@@ -461,3 +461,18 @@ export async function updateOrderPaymentStatus({ orderId, paymentStatus }) {
   return data
 }
 
+
+
+export async function fetchProductRatings(productId) {
+  const { data, error } = await supabase
+    .from('product_ratings')
+    .select(
+      'id, product_id, customer_id, reviewer_name, rating, review_text, is_verified_purchase, created_at, updated_at'
+    )
+    .eq('product_id', productId)
+    .order('created_at', { ascending: false })
+    .limit(50)
+
+  if (error) throw error
+  return data || []
+}

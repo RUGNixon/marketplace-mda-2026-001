@@ -68,7 +68,7 @@ export async function fetchSupplierDashboard(supplierId, userId) {
   const [productsRes, subOrdersRes, notificationsRes] = await Promise.all([
     supabase
       .from('products')
-      .select('id, name, price, currency, stock_quantity, status, is_active, updated_at')
+      .select('id, name, price, currency, stock_quantity, rating_avg, rating_count, status, is_active, updated_at')
       .eq('supplier_id', supplierId)
       .order('stock_quantity', { ascending: true }),
     supabase.rpc('get_supplier_sub_orders'),
@@ -94,6 +94,14 @@ export async function fetchSupplierDashboard(supplierId, userId) {
     .filter((so) => so.status !== 'cancelled')
     .reduce((sum, so) => sum + Number(so.subtotal || 0), 0)
 
+  const totalRatings = products.reduce((sum, p) => sum + (Number(p.rating_count) || 0), 0)
+  const weightedRatingPoints = products.reduce(
+    (sum, p) => sum + (Number(p.rating_avg) || 0) * (Number(p.rating_count) || 0),
+    0
+  )
+  const storeRatingAvg =
+    totalRatings > 0 ? Math.round((weightedRatingPoints / totalRatings) * 100) / 100 : 0
+
   return {
     metrics: {
       totalSales,
@@ -108,6 +116,8 @@ export async function fetchSupplierDashboard(supplierId, userId) {
       pendingProducts: products.filter((p) => p.status === 'pending').length,
       rejectedProducts: products.filter((p) => p.status === 'rejected').length,
       lowStockCount: products.filter((p) => p.stock_quantity <= 5 && p.status !== 'archived').length,
+      storeRatingAvg,
+      totalRatings,
     },
     lowStockProducts: products.filter((p) => p.stock_quantity <= 5 && p.status !== 'archived').slice(0, 6),
     recentOrders: subOrders.slice(0, 6),
@@ -161,7 +171,7 @@ export async function fetchSupplierProducts(supplierId, { status = 'all', search
   let query = supabase
     .from('products')
     .select(
-      'id, supplier_id, category_id, name, slug, sku, description, unit, price, currency, stock_quantity, status, rejection_reason, reviewed_at, is_active, created_at, updated_at, category:category_id(id, name), images:product_images(id, image_url, is_primary, sort_order)'
+      'id, supplier_id, category_id, name, slug, sku, description, unit, price, currency, stock_quantity, rating_avg, rating_count, rating_1_count, rating_2_count, rating_3_count, rating_4_count, rating_5_count, status, rejection_reason, reviewed_at, is_active, created_at, updated_at, category:category_id(id, name), images:product_images(id, image_url, is_primary, sort_order)'
     )
     .eq('supplier_id', supplierId)
     .order('created_at', { ascending: false })
@@ -337,3 +347,18 @@ export async function updateSupplierSubOrder({
   return data
 }
 
+
+
+export async function fetchSupplierProductRatings(productId) {
+  const { data, error } = await supabase
+    .from('product_ratings')
+    .select(
+      'id, product_id, customer_id, reviewer_name, rating, review_text, is_verified_purchase, created_at, updated_at'
+    )
+    .eq('product_id', productId)
+    .order('created_at', { ascending: false })
+    .limit(50)
+
+  if (error) throw error
+  return data || []
+}

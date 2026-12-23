@@ -1,8 +1,9 @@
 import { useCallback, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { AlertCircle, Archive, Check, Eye, Package, RefreshCw, X } from 'lucide-react'
-import { fetchCategories, fetchProducts, moderateProduct } from '../api/adminApi'
+import { fetchCategories, fetchProductRatings, fetchProducts, moderateProduct } from '../api/adminApi'
 import { ModalDialog } from '../components/ModalDialog'
+import { ProductRatingsPanel, StarRatingMeter } from '../components/ProductRatingsPanel'
 import { StatusBadge } from '../components/StatusBadge'
 import { useAuth } from '../context/useAuth'
 import { useAdminResource } from '../hooks/useAdminResource'
@@ -170,6 +171,7 @@ export function ProductsPage() {
                   <th>Category</th>
                   <th>Price</th>
                   <th>Stock</th>
+                  <th>Rating</th>
                   <th>Status</th>
                   <th>Actions</th>
                 </tr>
@@ -206,6 +208,9 @@ export function ProductsPage() {
                       <td>{product.category?.name || 'Uncategorized'}</td>
                       <td className="num">{formatCurrency(product.price, product.currency)}</td>
                       <td className="num">{product.stock_quantity}</td>
+                      <td>
+                        <StarRatingMeter value={product.rating_avg} count={product.rating_count} />
+                      </td>
                       <td>
                         <StatusBadge status={product.status} />
                       </td>
@@ -326,6 +331,8 @@ export function ProductsPage() {
                 <strong>Rejection reason:</strong> {selectedProduct.rejection_reason}
               </div>
             ) : null}
+
+            <ProductRatingsPanel product={selectedProduct} fetchRatings={fetchProductRatings} />
           </div>
         ) : null}
       </ModalDialog>

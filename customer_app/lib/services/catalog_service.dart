@@ -8,6 +8,12 @@ class CatalogService {
 
   final ApiClient _api;
 
+  static const _productSelectFields =
+      'id,supplier_id,category_id,name,description,price,currency,stock_quantity,unit,'
+      'rating_avg,rating_count,rating_1_count,rating_2_count,rating_3_count,rating_4_count,rating_5_count,'
+      'created_at,supplier:supplier_id(business_name,business_address),category:category_id(name),'
+      'images:product_images(id,image_url,is_primary,sort_order)';
+
   Future<List<CategoryModel>> fetchCategories() async {
     if (AppConfig.useExpressBackend) {
       final res = await _api.express.get<Map<String, dynamic>>('/categories');
@@ -45,6 +51,7 @@ class CatalogService {
             'category_id': categoryId,
           if (searchQuery != null && searchQuery.trim().isNotEmpty)
             'q': searchQuery.trim(),
+          'sort': sort,
         },
       );
       final list = res.data?['products'] as List? ?? const [];
@@ -58,12 +65,12 @@ class CatalogService {
     final orderParam = switch (sort) {
       'price_asc' => 'price.asc,created_at.desc',
       'price_desc' => 'price.desc,created_at.desc',
+      'rating_desc' => 'rating_avg.desc,rating_count.desc,created_at.desc',
       _ => 'created_at.desc',
     };
 
     final queryParams = <String, dynamic>{
-      'select':
-          'id,supplier_id,category_id,name,description,price,currency,stock_quantity,unit,created_at,supplier:supplier_id(business_name,business_address),category:category_id(name),images:product_images(id,image_url,is_primary,sort_order)',
+      'select': _productSelectFields,
       'status': 'eq.approved',
       'is_active': 'eq.true',
       'order': orderParam,
@@ -101,8 +108,7 @@ class CatalogService {
       '/rest/v1/products',
       queryParameters: {
         'id': 'eq.$productId',
-        'select':
-            'id,supplier_id,category_id,name,description,price,currency,stock_quantity,unit,created_at,supplier:supplier_id(business_name,business_address),category:category_id(name),images:product_images(id,image_url,is_primary,sort_order)',
+        'select': _productSelectFields,
         'limit': '1',
       },
     );
@@ -111,13 +117,118 @@ class CatalogService {
     return ProductModel.fromJson(list.first as Map<String, dynamic>);
   }
 
+  Future<List<ProductRatingModel>> fetchProductRatings(String productId) async {
+    if (AppConfig.useExpressBackend) {
+      final res = await _api.express
+          .get<Map<String, dynamic>>('/products/$productId/ratings');
+      final list = res.data?['ratings'] as List? ?? const [];
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(ProductRatingModel.fromJson)
+          .toList();
+    }
+
+    final res = await _api.supabase.get<List<dynamic>>(
+      '/rest/v1/product_ratings',
+      queryParameters: {
+        'product_id': 'eq.$productId',
+        'select':
+            'id,product_id,customer_id,reviewer_name,rating,review_text,is_verified_purchase,created_at,updated_at',
+        'order': 'created_at.desc',
+        'limit': '50',
+      },
+    );
+    return (res.data ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(ProductRatingModel.fromJson)
+        .toList();
+  }
+
+  Future<ProductRatingEligibility> fetchRatingEligibility(
+    String productId,
+  ) async {
+    final token = await _api.tokenStorage.getAccessToken();
+    if (token == null || token.isEmpty) {
+      return const ProductRatingEligibility(
+        authenticated: false,
+        canRate: false,
+        hasVerifiedPurchase: false,
+      );
+    }
+
+    if (AppConfig.useExpressBackend) {
+      final res = await _api.express
+          .get<Map<String, dynamic>>('/products/$productId/ratings/eligibility');
+      return ProductRatingEligibility.fromJson(res.data ?? const {});
+    }
+
+    final res = await _api.supabase.post<dynamic>(
+      '/rest/v1/rpc/get_my_product_rating_eligibility',
+      data: {'p_product_id': productId},
+    );
+    if (res.data is Map<String, dynamic>) {
+      return ProductRatingEligibility.fromJson(
+        res.data as Map<String, dynamic>,
+      );
+    }
+    return const ProductRatingEligibility(
+      authenticated: true,
+      canRate: false,
+      hasVerifiedPurchase: false,
+    );
+  }
+
+  Future<ProductRatingModel> submitProductRating({
+    required String productId,
+    required int rating,
+    String? reviewText,
+  }) async {
+    final cleanedReview =
+        reviewText != null && reviewText.trim().isNotEmpty
+            ? reviewText.trim()
+            : null;
+
+    if (AppConfig.useExpressBackend) {
+      final res = await _api.express.post<Map<String, dynamic>>(
+        '/products/$productId/ratings',
+        data: {
+          'rating': rating,
+          'review_text': cleanedReview,
+        },
+      );
+      final raw = res.data?['rating'];
+      if (raw is Map<String, dynamic>) {
+        return ProductRatingModel.fromJson(raw);
+      }
+      throw Exception('Failed to save rating');
+    }
+
+    final res = await _api.supabase.post<dynamic>(
+      '/rest/v1/rpc/upsert_product_rating',
+      data: {
+        'p_product_id': productId,
+        'p_rating': rating,
+        'p_review_text': cleanedReview,
+      },
+    );
+    if (res.data is Map<String, dynamic>) {
+      return ProductRatingModel.fromJson(res.data as Map<String, dynamic>);
+    }
+    throw Exception('Failed to save rating');
+  }
+
   List<ProductModel> _applyLocalSort(List<ProductModel> items, String sort) {
     if (sort == 'price_asc') {
       items.sort((a, b) => a.price.compareTo(b.price));
     } else if (sort == 'price_desc') {
       items.sort((a, b) => b.price.compareTo(a.price));
+    } else if (sort == 'rating_desc') {
+      items.sort((a, b) {
+        final cmp = b.ratingAvg.compareTo(a.ratingAvg);
+        if (cmp != 0) return cmp;
+        return b.ratingCount.compareTo(a.ratingCount);
+      });
     }
     return items;
   }
 }
-

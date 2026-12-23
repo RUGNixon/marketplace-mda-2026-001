@@ -1223,3 +1223,12 @@ CREATE POLICY storage_category_images_admin_update ON storage.objects
 CREATE POLICY storage_category_images_admin_delete ON storage.objects
     FOR DELETE TO authenticated
     USING (bucket_id = 'category-images' AND (SELECT private.is_admin()));
+
+
+-- ==========================================
+-- 13. PRODUCT STAR RATINGS (See migration 20261223120500_product_star_ratings.sql)
+-- ==========================================
+-- Adds rating_avg, rating_count, rating_1_count..rating_5_count on public.products,
+-- public.product_ratings table (1-to-5 integer votes, UNIQUE(product_id, customer_id),
+-- Verified Purchase trigger check), frequency-average recompute trigger,
+-- and public.get_my_product_rating_eligibility / public.upsert_product_rating RPCs.

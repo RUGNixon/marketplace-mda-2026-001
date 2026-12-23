@@ -114,5 +114,27 @@ class CatalogProvider extends ChangeNotifier {
   Future<ProductModel?> getProductDetail(String productId) {
     return _catalogService.fetchProductDetail(productId);
   }
+
+  Future<List<ProductRatingModel>> getProductRatings(String productId) {
+    return _catalogService.fetchProductRatings(productId);
+  }
+
+  Future<ProductRatingEligibility> getRatingEligibility(String productId) {
+    return _catalogService.fetchRatingEligibility(productId);
+  }
+
+  Future<ProductRatingModel> submitProductRating({
+    required String productId,
+    required int rating,
+    String? reviewText,
+  }) async {
+    final saved = await _catalogService.submitProductRating(
+      productId: productId,
+      rating: rating,
+      reviewText: reviewText,
+    );
+    await loadHome();
+    return saved;
+  }
 }
 

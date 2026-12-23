@@ -23,8 +23,12 @@
 - `DELETE /api/categories/:id` — Admin delete category.
 
 ## Products (`/api/products`)
-- `GET /api/products` — Public approved catalog (filterable by `category_id` and full-text `q`).
-- `GET /api/products/:id` — Public approved single product detail with images and supplier info.
+- `GET /api/products` — Public approved catalog (filterable by `category_id`, full-text `q`, and `sort=newest|price_asc|price_desc|rating_desc`; includes `rating_avg`, `rating_count`, and `rating_1_count..rating_5_count`).
+- `GET /api/products/:id` — Public approved single product detail with images, supplier info, and star rating summary.
+- `GET /api/products/:id/ratings` — List verified customer 1-to-5 star ratings & reviews for a product.
+- `GET /api/products/:id/ratings/eligibility` — Check authenticated customer's Verified Purchase eligibility and existing vote.
+- `POST /api/products/:id/ratings` — Submit or update authenticated customer's 1-to-5 star rating (`Verified Purchase` enforced; recomputes product frequency average).
+- `DELETE /api/products/:id/ratings/me` — Remove authenticated customer's own rating on a product.
 - `GET /api/products/supplier/me` — Supplier-isolated product list (all statuses + images).
 - `POST /api/products/supplier/me` — Supplier create product (`status = pending`).
 - `PATCH /api/products/supplier/me/:id` — Supplier update own product (can resubmit `rejected -> pending`).

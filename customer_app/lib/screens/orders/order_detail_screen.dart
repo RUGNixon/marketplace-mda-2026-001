@@ -11,6 +11,7 @@ import '../../providers/order_provider.dart';
 import '../../widgets/airtel_collection_widget.dart';
 import '../../widgets/momo_collection_widget.dart';
 import '../../widgets/status_badge.dart';
+import '../products/product_detail_screen.dart';
 
 class OrderDetailScreen extends StatefulWidget {
   const OrderDetailScreen({super.key, required this.order});
@@ -336,11 +337,54 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                                           ],
                                         ),
                                       ),
-                                      Text(
-                                        Formatters.currency(
-                                            item.lineTotal, order.currency),
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.w700),
+                                      Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.end,
+                                        children: [
+                                          Text(
+                                            Formatters.currency(
+                                                item.lineTotal, order.currency),
+                                            style: const TextStyle(
+                                                fontWeight: FontWeight.w700),
+                                          ),
+                                          if (item.productId != null &&
+                                              so.status != 'cancelled' &&
+                                              (order.paymentStatus ==
+                                                      'successful' ||
+                                                  so.status == 'delivered'))
+                                            TextButton.icon(
+                                              style: TextButton.styleFrom(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 0),
+                                                minimumSize: const Size(0, 26),
+                                                tapTargetSize:
+                                                    MaterialTapTargetSize
+                                                        .shrinkWrap,
+                                              ),
+                                              onPressed: () {
+                                                Navigator.of(context).push(
+                                                  MaterialPageRoute(
+                                                    builder: (_) =>
+                                                        ProductDetailScreen(
+                                                      productId:
+                                                          item.productId!,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                              icon: const Icon(
+                                                Icons.star_rounded,
+                                                size: 15,
+                                                color: Color(0xFFF59E0B),
+                                              ),
+                                              label: const Text(
+                                                'Rate',
+                                                style: TextStyle(fontSize: 12),
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                     ],
                                   ),

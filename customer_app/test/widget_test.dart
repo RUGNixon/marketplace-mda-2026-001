@@ -8,6 +8,7 @@ import 'package:customer_app/services/order_service.dart';
 import 'package:customer_app/widgets/airtel_collection_widget.dart';
 import 'package:customer_app/widgets/momo_collection_widget.dart';
 import 'package:customer_app/widgets/product_card.dart';
+import 'package:customer_app/widgets/star_rating_widgets.dart';
 
 void main() {
   test('AppConfig safely returns defaults when dotenv is not loaded', () {
@@ -242,5 +243,102 @@ void main() {
     expect(simulatedOutcome, 'successful');
     expect(find.text('Airtel Payment Confirmed'), findsOneWidget);
     expect(find.text('Provider Txn ID: AIRTEL-SBX-888'), findsOneWidget);
+  });
+
+  test('ProductModel computes Method A frequency average (43 / 10 = 4.3)', () {
+    // 6x 5-star (30) + 3x 4-star (12) + 1x 1-star (1) = 43 / 10 = 4.3
+    final avg = ProductModel.computeAverageFromCounts(
+      n5: 6,
+      n4: 3,
+      n3: 0,
+      n2: 0,
+      n1: 1,
+    );
+    expect(avg, 4.3);
+    expect(
+      ProductModel.computeAverageFromCounts(
+        n5: 0,
+        n4: 0,
+        n3: 0,
+        n2: 0,
+        n1: 0,
+      ),
+      0.0,
+    );
+  });
+
+  testWidgets(
+      'ProductRatingBreakdownCard and InteractiveStarRatingComposer render breakdown and submit rating',
+      (WidgetTester tester) async {
+    const ratedProduct = ProductModel(
+      id: 'p-rated',
+      supplierId: 's1',
+      name: 'Rwandan Honey Jar',
+      price: 8500,
+      stockQuantity: 12,
+      supplierName: 'Nyungwe Apiaries',
+      ratingAvg: 4.3,
+      ratingCount: 10,
+      rating5Count: 6,
+      rating4Count: 3,
+      rating1Count: 1,
+    );
+
+    int? submittedStars;
+    String? submittedComment;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                SizedBox(
+                  width: 200,
+                  height: 280,
+                  child: ProductCard(
+                    product: ratedProduct,
+                    onTap: () {},
+                    onAddToCart: () {},
+                  ),
+                ),
+                const ProductRatingBreakdownCard(product: ratedProduct),
+                InteractiveStarRatingComposer(
+                  eligibility: const ProductRatingEligibility(
+                    authenticated: true,
+                    canRate: true,
+                    hasVerifiedPurchase: true,
+                  ),
+                  onSubmit: (stars, reviewText) async {
+                    submittedStars = stars;
+                    submittedComment = reviewText;
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('4.3 (10)'), findsOneWidget);
+    expect(find.text('4.3'), findsOneWidget);
+    expect(find.text('10 reviews'), findsOneWidget);
+    expect(find.text('Verified Purchase'), findsOneWidget);
+
+    await tester.ensureVisible(find.byTooltip('Rate 5 stars'));
+    await tester.tap(find.byTooltip('Rate 5 stars'));
+    await tester.pump();
+    expect(find.text('5 — Great'), findsOneWidget);
+
+    await tester.ensureVisible(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), 'Pure natural honey!');
+    await tester.ensureVisible(find.text('Submit Rating'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Submit Rating'));
+    await tester.pumpAndSettle();
+
+    expect(submittedStars, 5);
+    expect(submittedComment, 'Pure natural honey!');
   });
 }

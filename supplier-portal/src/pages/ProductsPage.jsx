@@ -14,11 +14,13 @@ import {
 import {
   deleteSupplierProduct,
   fetchActiveCategories,
+  fetchSupplierProductRatings,
   fetchSupplierProducts,
   saveSupplierProduct,
   uploadProductImage,
 } from '../api/supplierApi'
 import { ModalDialog } from '../components/ModalDialog'
+import { ProductRatingsPanel, StarRatingMeter } from '../components/ProductRatingsPanel'
 import { StatusBadge } from '../components/StatusBadge'
 import { useAuth } from '../context/useAuth'
 import { useSupplierResource } from '../hooks/useSupplierResource'
@@ -62,6 +64,7 @@ export function ProductsPage() {
   const [uploading, setUploading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
+  const [ratingsTarget, setRatingsTarget] = useState(null)
 
   const isSuspended =
     supplierProfile?.status === 'suspended' || supplierProfile?.status === 'rejected'
@@ -295,6 +298,7 @@ export function ProductsPage() {
                   <th>Category</th>
                   <th>Price</th>
                   <th>Stock</th>
+                  <th>Rating</th>
                   <th>Approval Status</th>
                   <th>Updated</th>
                   <th>Actions</th>
@@ -327,6 +331,9 @@ export function ProductsPage() {
                       <td className="num">{formatCurrency(product.price, product.currency)}</td>
                       <td className="num">{product.stock_quantity}</td>
                       <td>
+                        <StarRatingMeter value={product.rating_avg} count={product.rating_count} />
+                      </td>
+                      <td>
                         <StatusBadge status={product.status} />
                         {product.status === 'rejected' && product.rejection_reason ? (
                           <div className="cell-sub" style={{ color: 'var(--danger-text)', marginTop: '0.2rem' }}>
@@ -337,6 +344,15 @@ export function ProductsPage() {
                       <td className="cell-sub">{formatDateTime(product.updated_at)}</td>
                       <td>
                         <div className="actions-row">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            aria-label={`Reviews for ${product.name}`}
+                            onClick={() => setRatingsTarget(product)}
+                          >
+                            <Star size={14} aria-hidden="true" />
+                            <span>Reviews</span>
+                          </button>
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
@@ -634,6 +650,17 @@ export function ProductsPage() {
             Delete Product
           </button>
         </div>
+      </ModalDialog>
+
+      <ModalDialog
+        open={Boolean(ratingsTarget)}
+        onClose={() => setRatingsTarget(null)}
+        title={ratingsTarget ? `Ratings & Reviews — ${ratingsTarget.name}` : 'Product Ratings'}
+        wide
+      >
+        {ratingsTarget ? (
+          <ProductRatingsPanel product={ratingsTarget} fetchRatings={fetchSupplierProductRatings} />
+        ) : null}
       </ModalDialog>
     </>
   )

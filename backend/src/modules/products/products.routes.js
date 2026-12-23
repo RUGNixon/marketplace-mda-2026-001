@@ -7,7 +7,7 @@ const router = express.Router();
 // Public marketplace catalog (only approved & active products from approved suppliers)
 router.get('/', async (req, res, next) => {
   try {
-    const { category_id, q } = req.query;
+    const { category_id, q, sort } = req.query;
     const params = [];
     const conditions = [
       "p.status = 'approved'",
@@ -24,6 +24,15 @@ router.get('/', async (req, res, next) => {
       conditions.push(`p.search_vector @@ plainto_tsquery('english', $${params.length})`);
     }
 
+    const orderClause =
+      sort === 'price_asc'
+        ? 'p.price ASC, p.created_at DESC'
+        : sort === 'price_desc'
+          ? 'p.price DESC, p.created_at DESC'
+          : sort === 'rating_desc'
+            ? 'p.rating_avg DESC, p.rating_count DESC, p.created_at DESC'
+            : 'p.created_at DESC';
+
     const { rows } = await db.query(
       `SELECT p.*, sp.business_name AS supplier_name, c.name AS category_name,
               COALESCE(
@@ -35,7 +44,7 @@ router.get('/', async (req, res, next) => {
        JOIN public.supplier_profiles sp ON sp.id = p.supplier_id
        LEFT JOIN public.categories c ON c.id = p.category_id
        WHERE ${conditions.join(' AND ')}
-       ORDER BY p.created_at DESC`,
+       ORDER BY ${orderClause}`,
       params
     );
     return res.json({ products: rows });
@@ -272,6 +281,134 @@ router.patch('/admin/:id/moderation', authenticate, requireRole('admin'), async 
     );
     if (!rows[0]) return res.status(404).json({ error: 'Product not found' });
     return res.json({ product: rows[0] });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Product star ratings & verified purchase reviews
+router.get('/:id/ratings', async (req, res, next) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT pr.id, pr.product_id, pr.customer_id, pr.reviewer_name,
+              pr.rating, pr.review_text, pr.is_verified_purchase,
+              pr.created_at, pr.updated_at
+       FROM public.product_ratings pr
+       JOIN public.products p ON p.id = pr.product_id
+       WHERE pr.product_id = $1
+       ORDER BY pr.created_at DESC
+       LIMIT 50`,
+      [req.params.id]
+    );
+    return res.json({ ratings: rows });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/:id/ratings/eligibility', authenticate, async (req, res, next) => {
+  try {
+    const [ownProdRes, purchaseRes, myRatingRes] = await Promise.all([
+      db.query(
+        `SELECT 1 FROM public.products p
+         JOIN public.supplier_profiles sp ON sp.id = p.supplier_id
+         WHERE p.id = $1 AND sp.user_id = $2 LIMIT 1`,
+        [req.params.id, req.user.id]
+      ),
+      db.query(
+        `SELECT 1
+         FROM public.order_items oi
+         JOIN public.sub_orders so ON so.id = oi.sub_order_id
+         JOIN public.orders o ON o.id = so.order_id
+         WHERE o.customer_id = $1
+           AND oi.product_id = $2
+           AND so.status <> 'cancelled'
+           AND (o.payment_status = 'successful' OR so.status = 'delivered')
+         LIMIT 1`,
+        [req.user.id, req.params.id]
+      ),
+      db.query(
+        `SELECT id, rating, review_text, created_at, updated_at
+         FROM public.product_ratings
+         WHERE product_id = $1 AND customer_id = $2
+         LIMIT 1`,
+        [req.params.id, req.user.id]
+      ),
+    ]);
+
+    const isOwnProduct = ownProdRes.rowCount > 0;
+    const hasVerifiedPurchase = purchaseRes.rowCount > 0;
+
+    return res.json({
+      authenticated: true,
+      can_rate: hasVerifiedPurchase && !isOwnProduct,
+      has_verified_purchase: hasVerifiedPurchase,
+      is_own_product: isOwnProduct,
+      my_rating: myRatingRes.rows[0] || null,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/:id/ratings', authenticate, requireRole('customer'), async (req, res, next) => {
+  try {
+    const numericRating = Number(req.body?.rating);
+    const reviewText =
+      req.body?.review_text !== undefined && req.body?.review_text !== null
+        ? String(req.body.review_text).trim()
+        : null;
+
+    if (!Number.isInteger(numericRating) || numericRating < 1 || numericRating > 5) {
+      return res.status(400).json({ error: 'rating must be an integer from 1 to 5' });
+    }
+    if (reviewText && reviewText.length > 1000) {
+      return res.status(400).json({ error: 'review_text cannot exceed 1000 characters' });
+    }
+
+    const { rows } = await db.query(
+      `INSERT INTO public.product_ratings (product_id, customer_id, rating, review_text)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (product_id, customer_id)
+       DO UPDATE SET
+         rating = EXCLUDED.rating,
+         review_text = EXCLUDED.review_text,
+         updated_at = NOW()
+       RETURNING *`,
+      [req.params.id, req.user.id, numericRating, reviewText || null]
+    );
+
+    const summaryRes = await db.query(
+      `SELECT rating_avg, rating_count,
+              rating_1_count, rating_2_count, rating_3_count, rating_4_count, rating_5_count
+       FROM public.products WHERE id = $1 LIMIT 1`,
+      [req.params.id]
+    );
+
+    return res.status(201).json({
+      rating: rows[0],
+      summary: summaryRes.rows[0] || null,
+    });
+  } catch (err) {
+    if (
+      err.message &&
+      (err.message.includes('Verified Purchase required') ||
+        err.message.includes('Suppliers cannot rate'))
+    ) {
+      return res.status(403).json({ error: err.message });
+    }
+    return next(err);
+  }
+});
+
+router.delete('/:id/ratings/me', authenticate, async (req, res, next) => {
+  try {
+    const { rowCount } = await db.query(
+      'DELETE FROM public.product_ratings WHERE product_id = $1 AND customer_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (rowCount === 0) return res.status(404).json({ error: 'Rating not found' });
+    return res.status(204).send();
   } catch (err) {
     return next(err);
   }
