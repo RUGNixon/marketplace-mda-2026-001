@@ -22,6 +22,7 @@ class MomoCollectionSandboxSheet extends StatelessWidget {
     this.onInitiate,
     this.onCheckStatus,
     this.onSimulate,
+    this.onStatusResolved,
   });
 
   final String orderId;
@@ -32,6 +33,7 @@ class MomoCollectionSandboxSheet extends StatelessWidget {
   final MomoInitiateHandler? onInitiate;
   final MomoStatusHandler? onCheckStatus;
   final MomoSimulateHandler? onSimulate;
+  final ValueChanged<MomoPaymentResult>? onStatusResolved;
 
   static const _style = MobileMoneySandboxStyle(
     brandCode: 'MoMo',
@@ -67,6 +69,7 @@ class MomoCollectionSandboxSheet extends StatelessWidget {
     required double amount,
     required String currency,
     required String initialPhone,
+    ValueChanged<MomoPaymentResult>? onStatusResolved,
   }) {
     return showModalBottomSheet<MomoPaymentResult>(
       context: context,
@@ -79,6 +82,7 @@ class MomoCollectionSandboxSheet extends StatelessWidget {
         amount: amount,
         currency: currency,
         initialPhone: initialPhone,
+        onStatusResolved: onStatusResolved,
       ),
     );
   }
@@ -104,6 +108,7 @@ class MomoCollectionSandboxSheet extends StatelessWidget {
           (id, outcome) => context
               .read<OrderProvider>()
               .simulateMomoSandboxOutcome(orderId: id, outcome: outcome),
+      onStatusResolved: onStatusResolved,
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -13,6 +15,7 @@ import 'screens/main_shell.dart';
 import 'services/auth_service.dart';
 import 'services/cart_service.dart';
 import 'services/catalog_service.dart';
+import 'services/local_notification_service.dart';
 import 'services/notification_service.dart';
 import 'services/order_service.dart';
 
@@ -23,33 +26,76 @@ class MarketplaceApp extends StatefulWidget {
   State<MarketplaceApp> createState() => _MarketplaceAppState();
 }
 
-class _MarketplaceAppState extends State<MarketplaceApp> {
+class _MarketplaceAppState extends State<MarketplaceApp>
+    with WidgetsBindingObserver {
   late final TokenStorage _tokenStorage;
   late final ApiClient _apiClient;
+  late final LocalNotificationService _localNotifications;
   late final AuthProvider _authProvider;
   late final CatalogProvider _catalogProvider;
   late final CartProvider _cartProvider;
   late final OrderProvider _orderProvider;
   late final NotificationProvider _notificationProvider;
+  Timer? _pendingPaymentPollTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tokenStorage = TokenStorage();
     _apiClient = ApiClient(tokenStorage: _tokenStorage);
+    _localNotifications = LocalNotificationService();
     _authProvider = AuthProvider(authService: AuthService(apiClient: _apiClient));
     _catalogProvider =
         CatalogProvider(catalogService: CatalogService(apiClient: _apiClient));
     _cartProvider = CartProvider(cartService: CartService(apiClient: _apiClient));
     _orderProvider = OrderProvider(orderService: OrderService(apiClient: _apiClient));
     _notificationProvider = NotificationProvider(
-        notificationService: NotificationService(apiClient: _apiClient));
+      notificationService: NotificationService(apiClient: _apiClient),
+      localNotificationService: _localNotifications,
+    );
 
     _bootstrap();
+    _pendingPaymentPollTimer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _pollPendingPaymentNotifications(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _pendingPaymentPollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final uid = _authProvider.user?.id;
+      if (uid != null) {
+        _notificationProvider.loadNotifications(uid);
+        _orderProvider.loadOrders(uid);
+      }
+    }
+  }
+
+  void _pollPendingPaymentNotifications() {
+    final uid = _authProvider.user?.id;
+    if (uid == null) return;
+    final hasAwaitingPayment = _orderProvider.orders.any(
+      (o) =>
+          o.paymentStatus == 'waiting_for_approval' ||
+          o.paymentStatus == 'pending',
+    );
+    if (hasAwaitingPayment) {
+      _notificationProvider.loadNotifications(uid);
+    }
   }
 
   Future<void> _bootstrap() async {
     await Future.wait([
+      _localNotifications.initialize(),
       _catalogProvider.loadHome(),
       _authProvider.initialize(),
     ]);
@@ -82,4 +128,3 @@ class _MarketplaceAppState extends State<MarketplaceApp> {
     );
   }
 }
-

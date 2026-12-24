@@ -8,6 +8,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/notification_provider.dart';
 import '../../providers/order_provider.dart';
+import '../../services/order_service.dart';
 import '../../widgets/airtel_collection_widget.dart';
 import '../../widgets/momo_collection_widget.dart';
 import '../orders/order_detail_screen.dart';
@@ -93,6 +94,17 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     if (!mounted) return;
     if (_paymentProvider == 'mtn_momo' || _paymentProvider == 'airtel_money') {
       final phone = _phoneCtrl.text.trim();
+      void handlePaymentResolved(MomoPaymentResult res) {
+        notifProvider.notifyTransactionStatus(
+          orderId: result.orderId,
+          orderNumber: result.orderNumber,
+          status: res.status,
+          amount: result.totalAmount,
+          currency: result.currency,
+          provider: _paymentProvider,
+        );
+      }
+
       final sandboxRes = _paymentProvider == 'mtn_momo'
           ? await MomoCollectionSandboxSheet.show(
               context,
@@ -101,6 +113,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               amount: result.totalAmount,
               currency: result.currency,
               initialPhone: phone,
+              onStatusResolved: handlePaymentResolved,
             )
           : await AirtelCollectionSandboxSheet.show(
               context,
@@ -109,8 +122,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               amount: result.totalAmount,
               currency: result.currency,
               initialPhone: phone,
+              onStatusResolved: handlePaymentResolved,
             );
       if (!mounted) return;
+      if (sandboxRes != null &&
+          (sandboxRes.isSuccessful || sandboxRes.isFailed)) {
+        handlePaymentResolved(sandboxRes);
+      }
       await Future.wait([
         orderProvider.loadOrders(uid),
         notifProvider.loadNotifications(uid),

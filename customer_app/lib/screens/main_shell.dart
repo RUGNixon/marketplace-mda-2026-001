@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../core/constants/app_config.dart';
 import '../providers/cart_provider.dart';
 import '../providers/catalog_provider.dart';
 import '../providers/notification_provider.dart';
@@ -25,7 +26,6 @@ class _MainShellState extends State<MainShell> {
   static const _titles = [
     'Marketplace',
     'Browse Catalog',
-    'Shopping Cart',
     'My Orders',
     'Account',
   ];
@@ -33,6 +33,22 @@ class _MainShellState extends State<MainShell> {
   void _openBrowseCategory(String? categoryId) {
     context.read<CatalogProvider>().selectCategory(categoryId);
     setState(() => _index = 1);
+  }
+
+  void _openCart() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (cartCtx) => CartScreen(
+          showAppBar: true,
+          onBrowseCatalog: () {
+            Navigator.of(cartCtx).pop();
+            if (mounted) {
+              setState(() => _index = 1);
+            }
+          },
+        ),
+      ),
+    );
   }
 
   @override
@@ -46,7 +62,6 @@ class _MainShellState extends State<MainShell> {
         onOpenBrowseAll: () => _openBrowseCategory(null),
       ),
       const CatalogScreen(),
-      CartScreen(onBrowseCatalog: () => setState(() => _index = 1)),
       const OrdersScreen(),
       const ProfileScreen(),
     ];
@@ -93,36 +108,23 @@ class _MainShellState extends State<MainShell> {
                   selectedIndex: _index,
                   onDestinationSelected: (i) => setState(() => _index = i),
                   labelType: NavigationRailLabelType.all,
-                  destinations: [
-                    const NavigationRailDestination(
+                  destinations: const [
+                    NavigationRailDestination(
                       icon: Icon(Icons.home_outlined),
                       selectedIcon: Icon(Icons.home),
                       label: Text('Home'),
                     ),
-                    const NavigationRailDestination(
+                    NavigationRailDestination(
                       icon: Icon(Icons.grid_view_outlined),
                       selectedIcon: Icon(Icons.grid_view_rounded),
                       label: Text('Browse'),
                     ),
                     NavigationRailDestination(
-                      icon: Badge(
-                        isLabelVisible: cartCount > 0,
-                        label: Text('$cartCount'),
-                        child: const Icon(Icons.shopping_cart_outlined),
-                      ),
-                      selectedIcon: Badge(
-                        isLabelVisible: cartCount > 0,
-                        label: Text('$cartCount'),
-                        child: const Icon(Icons.shopping_cart),
-                      ),
-                      label: const Text('Cart'),
-                    ),
-                    const NavigationRailDestination(
                       icon: Icon(Icons.receipt_long_outlined),
                       selectedIcon: Icon(Icons.receipt_long),
                       label: Text('Orders'),
                     ),
-                    const NavigationRailDestination(
+                    NavigationRailDestination(
                       icon: Icon(Icons.person_outline),
                       selectedIcon: Icon(Icons.person),
                       label: Text('Account'),
@@ -138,41 +140,39 @@ class _MainShellState extends State<MainShell> {
               ),
             ],
           ),
+          floatingActionButton: FloatingActionButton(
+            onPressed: _openCart,
+            tooltip: 'Shopping Cart',
+            backgroundColor: AppTheme.primary,
+            foregroundColor: Colors.white,
+            child: Badge(
+              isLabelVisible: cartCount > 0,
+              label: Text('$cartCount'),
+              child: const Icon(Icons.shopping_cart_outlined),
+            ),
+          ),
           bottomNavigationBar: isWide
               ? null
               : NavigationBar(
                   selectedIndex: _index,
                   onDestinationSelected: (i) => setState(() => _index = i),
-                  destinations: [
-                    const NavigationDestination(
+                  destinations: const [
+                    NavigationDestination(
                       icon: Icon(Icons.home_outlined),
                       selectedIcon: Icon(Icons.home),
                       label: 'Home',
                     ),
-                    const NavigationDestination(
+                    NavigationDestination(
                       icon: Icon(Icons.grid_view_outlined),
                       selectedIcon: Icon(Icons.grid_view_rounded),
                       label: 'Browse',
                     ),
                     NavigationDestination(
-                      icon: Badge(
-                        isLabelVisible: cartCount > 0,
-                        label: Text('$cartCount'),
-                        child: const Icon(Icons.shopping_cart_outlined),
-                      ),
-                      selectedIcon: Badge(
-                        isLabelVisible: cartCount > 0,
-                        label: Text('$cartCount'),
-                        child: const Icon(Icons.shopping_cart),
-                      ),
-                      label: 'Cart',
-                    ),
-                    const NavigationDestination(
                       icon: Icon(Icons.receipt_long_outlined),
                       selectedIcon: Icon(Icons.receipt_long),
                       label: 'Orders',
                     ),
-                    const NavigationDestination(
+                    NavigationDestination(
                       icon: Icon(Icons.person_outline),
                       selectedIcon: Icon(Icons.person),
                       label: 'Account',
@@ -184,4 +184,3 @@ class _MainShellState extends State<MainShell> {
     );
   }
 }
-

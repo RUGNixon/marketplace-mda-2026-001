@@ -18,6 +18,7 @@ class AirtelCollectionSandboxSheet extends StatelessWidget {
     this.onInitiate,
     this.onCheckStatus,
     this.onSimulate,
+    this.onStatusResolved,
   });
 
   final String orderId;
@@ -28,6 +29,7 @@ class AirtelCollectionSandboxSheet extends StatelessWidget {
   final SandboxInitiateHandler? onInitiate;
   final SandboxStatusHandler? onCheckStatus;
   final SandboxSimulateHandler? onSimulate;
+  final ValueChanged<MomoPaymentResult>? onStatusResolved;
 
   static const _style = MobileMoneySandboxStyle(
     brandCode: 'Airtel',
@@ -63,6 +65,7 @@ class AirtelCollectionSandboxSheet extends StatelessWidget {
     required double amount,
     required String currency,
     required String initialPhone,
+    ValueChanged<MomoPaymentResult>? onStatusResolved,
   }) {
     return showModalBottomSheet<MomoPaymentResult>(
       context: context,
@@ -75,6 +78,7 @@ class AirtelCollectionSandboxSheet extends StatelessWidget {
         amount: amount,
         currency: currency,
         initialPhone: initialPhone,
+        onStatusResolved: onStatusResolved,
       ),
     );
   }
@@ -100,6 +104,7 @@ class AirtelCollectionSandboxSheet extends StatelessWidget {
           (id, outcome) => context
               .read<OrderProvider>()
               .simulateAirtelSandboxOutcome(orderId: id, outcome: outcome),
+      onStatusResolved: onStatusResolved,
     );
   }
 }

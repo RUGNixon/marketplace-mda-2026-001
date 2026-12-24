@@ -1,9 +1,24 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 
 import 'package:customer_app/core/constants/app_config.dart';
+import 'package:customer_app/core/network/api_client.dart';
+import 'package:customer_app/core/storage/token_storage.dart';
 import 'package:customer_app/core/utils/formatters.dart';
+import 'package:customer_app/models/notification_model.dart';
 import 'package:customer_app/models/product_model.dart';
+import 'package:customer_app/providers/auth_provider.dart';
+import 'package:customer_app/providers/cart_provider.dart';
+import 'package:customer_app/providers/catalog_provider.dart';
+import 'package:customer_app/providers/notification_provider.dart';
+import 'package:customer_app/providers/order_provider.dart';
+import 'package:customer_app/screens/main_shell.dart';
+import 'package:customer_app/services/auth_service.dart';
+import 'package:customer_app/services/cart_service.dart';
+import 'package:customer_app/services/catalog_service.dart';
+import 'package:customer_app/services/local_notification_service.dart';
+import 'package:customer_app/services/notification_service.dart';
 import 'package:customer_app/services/order_service.dart';
 import 'package:customer_app/widgets/airtel_collection_widget.dart';
 import 'package:customer_app/widgets/momo_collection_widget.dart';
@@ -341,4 +356,157 @@ void main() {
     expect(submittedStars, 5);
     expect(submittedComment, 'Pure natural honey!');
   });
+
+  testWidgets(
+      'MainShell displays Cart as a FloatingActionButton and omits it from bottom navigation bar',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final tokenStorage = TokenStorage();
+    final apiClient = ApiClient(tokenStorage: tokenStorage);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider(
+            create: (_) => AuthProvider(authService: AuthService(apiClient: apiClient)),
+          ),
+          ChangeNotifierProvider(
+            create: (_) =>
+                CatalogProvider(catalogService: CatalogService(apiClient: apiClient)),
+          ),
+          ChangeNotifierProvider(
+            create: (_) => CartProvider(cartService: CartService(apiClient: apiClient)),
+          ),
+          ChangeNotifierProvider(
+            create: (_) => OrderProvider(orderService: OrderService(apiClient: apiClient)),
+          ),
+          ChangeNotifierProvider(
+            create: (_) => NotificationProvider(
+              notificationService: NotificationService(apiClient: apiClient),
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: MainShell()),
+      ),
+    );
+
+    final navBar = find.byType(NavigationBar);
+    expect(navBar, findsOneWidget);
+    expect(
+      find.descendant(of: navBar, matching: find.byType(NavigationDestination)),
+      findsNWidgets(4),
+    );
+    expect(find.descendant(of: navBar, matching: find.text('Cart')), findsNothing);
+
+    final fab = find.byType(FloatingActionButton);
+    expect(fab, findsOneWidget);
+    expect(
+      find.descendant(of: fab, matching: find.byIcon(Icons.shopping_cart_outlined)),
+      findsOneWidget,
+    );
+
+    await tester.tap(fab);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Shopping Cart'), findsOneWidget);
+    expect(find.text('Sign in to view your cart'), findsOneWidget);
+  });
+
+  test(
+      'LocalNotificationService formats payment status alerts and NotificationProvider deduplicates them',
+      () async {
+    final delivered = <PaymentNotificationPayload>[];
+    final localNotifs = LocalNotificationService(
+      presenter: (alert) async => delivered.add(alert),
+    );
+    final fakeService = _FakeNotificationService(
+      apiClient: ApiClient(tokenStorage: TokenStorage()),
+    );
+    final provider = NotificationProvider(
+      notificationService: fakeService,
+      localNotificationService: localNotifs,
+    );
+
+    // 1. Initial load marks historical notifications seen without firing phone alerts
+    fakeService.nextRows = const [
+      NotificationModel(
+        id: 'old-1',
+        type: 'payment_successful',
+        title: 'Payment Confirmed',
+        message: 'Historical payment',
+        referenceType: 'order',
+        referenceId: 'ord-old',
+        isRead: false,
+      ),
+    ];
+    await provider.loadNotifications('user-1');
+    expect(delivered, isEmpty);
+
+    // 2. Immediate transaction completion alert fires once
+    final shown = await provider.notifyTransactionStatus(
+      orderId: 'ord-1',
+      orderNumber: 'ORD-2026-0100',
+      status: 'successful',
+      amount: 15000,
+      currency: 'RWF',
+      provider: 'mtn_momo',
+    );
+    expect(shown, isTrue);
+    expect(delivered.length, 1);
+    expect(delivered.first.title, 'Payment Confirmed');
+    expect(delivered.first.body, contains('MTN Mobile Money'));
+    expect(delivered.first.body, contains('RWF 15,000'));
+    expect(delivered.first.body, contains('ORD-2026-0100'));
+
+    // 3. Subsequent DB refresh with same order payment notification does NOT duplicate alert
+    //    AND a new failed payment on ord-2 DOES trigger an alert
+    fakeService.nextRows = const [
+      NotificationModel(
+        id: 'new-1',
+        type: 'payment_successful',
+        title: 'Payment Confirmed',
+        message: 'Your MTN Mobile Money payment of RWF 15,000 for order ORD-2026-0100 was successful.',
+        referenceType: 'order',
+        referenceId: 'ord-1',
+        isRead: false,
+      ),
+      NotificationModel(
+        id: 'new-2',
+        type: 'payment_failed',
+        title: 'Payment Failed',
+        message: 'Your Airtel Money payment of RWF 8,000 for order ORD-2026-0101 failed. Please try again.',
+        referenceType: 'order',
+        referenceId: 'ord-2',
+        isRead: false,
+      ),
+      NotificationModel(
+        id: 'old-1',
+        type: 'payment_successful',
+        title: 'Payment Confirmed',
+        message: 'Historical payment',
+        referenceType: 'order',
+        referenceId: 'ord-old',
+        isRead: false,
+      ),
+    ];
+    await provider.loadNotifications('user-1');
+    expect(delivered.length, 2);
+    expect(delivered.last.title, 'Payment Failed');
+    expect(delivered.last.body, contains('ORD-2026-0101'));
+  });
+}
+
+class _FakeNotificationService extends NotificationService {
+  _FakeNotificationService({required super.apiClient});
+
+  List<NotificationModel> nextRows = const [];
+
+  @override
+  Future<List<NotificationModel>> fetchNotifications(String userId) async {
+    return nextRows;
+  }
 }

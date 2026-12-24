@@ -8,6 +8,7 @@ import '../../models/order_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/notification_provider.dart';
 import '../../providers/order_provider.dart';
+import '../../services/order_service.dart';
 import '../../widgets/airtel_collection_widget.dart';
 import '../../widgets/momo_collection_widget.dart';
 import '../../widgets/status_badge.dart';
@@ -39,6 +40,17 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final notifProvider = context.read<NotificationProvider>();
     final uid = context.read<AuthProvider>().user?.id;
 
+    void handlePaymentResolved(MomoPaymentResult res) {
+      notifProvider.notifyTransactionStatus(
+        orderId: widget.order.id,
+        orderNumber: widget.order.orderNumber,
+        status: res.status,
+        amount: widget.order.totalAmount,
+        currency: widget.order.currency,
+        provider: _selectedProvider,
+      );
+    }
+
     final sandboxRes = _selectedProvider == 'mtn_momo'
         ? await MomoCollectionSandboxSheet.show(
             context,
@@ -47,6 +59,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             amount: widget.order.totalAmount,
             currency: widget.order.currency,
             initialPhone: widget.order.deliveryPhone,
+            onStatusResolved: handlePaymentResolved,
           )
         : await AirtelCollectionSandboxSheet.show(
             context,
@@ -55,9 +68,14 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             amount: widget.order.totalAmount,
             currency: widget.order.currency,
             initialPhone: widget.order.deliveryPhone,
+            onStatusResolved: handlePaymentResolved,
           );
 
     if (!mounted) return;
+    if (sandboxRes != null &&
+        (sandboxRes.isSuccessful || sandboxRes.isFailed)) {
+      handlePaymentResolved(sandboxRes);
+    }
     if (uid != null) {
       await Future.wait([
         orderProvider.loadOrders(uid),

@@ -73,6 +73,7 @@ class MobileMoneySandboxSheet extends StatefulWidget {
     required this.onInitiate,
     required this.onCheckStatus,
     required this.onSimulate,
+    this.onStatusResolved,
   });
 
   final MobileMoneySandboxStyle style;
@@ -84,6 +85,7 @@ class MobileMoneySandboxSheet extends StatefulWidget {
   final SandboxInitiateHandler onInitiate;
   final SandboxStatusHandler onCheckStatus;
   final SandboxSimulateHandler onSimulate;
+  final ValueChanged<MomoPaymentResult>? onStatusResolved;
 
   @override
   State<MobileMoneySandboxSheet> createState() =>
@@ -120,6 +122,9 @@ class _MobileMoneySandboxSheetState extends State<MobileMoneySandboxSheet> {
       final res = await widget.onInitiate(widget.orderId, _phoneCtrl.text.trim());
       if (!mounted) return;
       setState(() => _result = res);
+      if (res.isSuccessful || res.isFailed) {
+        widget.onStatusResolved?.call(res);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = Formatters.extractError(e));
@@ -137,6 +142,9 @@ class _MobileMoneySandboxSheetState extends State<MobileMoneySandboxSheet> {
       final res = await widget.onCheckStatus(widget.orderId);
       if (!mounted) return;
       setState(() => _result = res);
+      if (res.isSuccessful || res.isFailed) {
+        widget.onStatusResolved?.call(res);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = Formatters.extractError(e));
@@ -154,6 +162,9 @@ class _MobileMoneySandboxSheetState extends State<MobileMoneySandboxSheet> {
       final res = await widget.onSimulate(widget.orderId, outcome);
       if (!mounted) return;
       setState(() => _result = res);
+      if (res.isSuccessful || res.isFailed) {
+        widget.onStatusResolved?.call(res);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = Formatters.extractError(e));
