@@ -200,6 +200,73 @@ router.post('/addresses', authenticate, async (req, res, next) => {
   }
 });
 
+router.patch('/addresses/:id', authenticate, async (req, res, next) => {
+  try {
+    const {
+      label,
+      recipient_name,
+      phone_number,
+      address_line,
+      city,
+      district,
+      delivery_notes,
+      is_default,
+    } = req.body;
+
+    if (recipient_name !== undefined && !String(recipient_name).trim()) {
+      return res.status(400).json({ error: 'recipient_name cannot be empty' });
+    }
+    if (phone_number !== undefined && !String(phone_number).trim()) {
+      return res.status(400).json({ error: 'phone_number cannot be empty' });
+    }
+    if (address_line !== undefined && !String(address_line).trim()) {
+      return res.status(400).json({ error: 'address_line cannot be empty' });
+    }
+
+    if (is_default === true) {
+      await db.query(
+        'UPDATE public.customer_addresses SET is_default = FALSE WHERE customer_id = $1 AND id <> $2',
+        [req.user.id, req.params.id]
+      );
+    }
+
+    const { rows } = await db.query(
+      `UPDATE public.customer_addresses
+       SET label = COALESCE($1, label),
+           recipient_name = COALESCE($2, recipient_name),
+           phone_number = COALESCE($3, phone_number),
+           address_line = COALESCE($4, address_line),
+           city = CASE WHEN $5::boolean THEN $6 ELSE city END,
+           district = CASE WHEN $7::boolean THEN $8 ELSE district END,
+           delivery_notes = CASE WHEN $9::boolean THEN $10 ELSE delivery_notes END,
+           is_default = COALESCE($11, is_default)
+       WHERE id = $12 AND customer_id = $13
+       RETURNING *`,
+      [
+        label !== undefined ? String(label).trim() || 'Home' : null,
+        recipient_name !== undefined ? String(recipient_name).trim() : null,
+        phone_number !== undefined ? String(phone_number).trim() : null,
+        address_line !== undefined ? String(address_line).trim() : null,
+        city !== undefined,
+        city !== undefined ? (String(city).trim() || null) : null,
+        district !== undefined,
+        district !== undefined ? (String(district).trim() || null) : null,
+        delivery_notes !== undefined,
+        delivery_notes !== undefined ? (String(delivery_notes).trim() || null) : null,
+        typeof is_default === 'boolean' ? is_default : null,
+        req.params.id,
+        req.user.id,
+      ]
+    );
+    if (!rows[0]) {
+      return res.status(404).json({ error: 'Address not found' });
+    }
+    return res.json({ address: rows[0] });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.delete('/addresses/:id', authenticate, async (req, res, next) => {
   try {
     await db.query('DELETE FROM public.customer_addresses WHERE id = $1 AND customer_id = $2', [req.params.id, req.user.id]);

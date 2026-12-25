@@ -5,6 +5,7 @@ import '../core/constants/app_config.dart';
 import '../providers/cart_provider.dart';
 import '../providers/catalog_provider.dart';
 import '../providers/notification_provider.dart';
+import '../widgets/glass_navigation_bar.dart';
 import 'auth/profile_screen.dart';
 import 'cart/cart_screen.dart';
 import 'home/home_screen.dart';
@@ -71,6 +72,7 @@ class _MainShellState extends State<MainShell> {
         final isWide = constraints.maxWidth > 600;
 
         return Scaffold(
+          extendBody: !isWide,
           appBar: AppBar(
             title: Text(_titles[_index]),
             actions: [
@@ -104,10 +106,9 @@ class _MainShellState extends State<MainShell> {
           body: Row(
             children: [
               if (isWide)
-                NavigationRail(
+                GlassNavigationRail(
                   selectedIndex: _index,
                   onDestinationSelected: (i) => setState(() => _index = i),
-                  labelType: NavigationRailLabelType.all,
                   destinations: const [
                     NavigationRailDestination(
                       icon: Icon(Icons.home_outlined),
@@ -131,7 +132,6 @@ class _MainShellState extends State<MainShell> {
                     ),
                   ],
                 ),
-              if (isWide) const VerticalDivider(width: 1),
               Expanded(
                 child: IndexedStack(
                   index: _index,
@@ -153,7 +153,7 @@ class _MainShellState extends State<MainShell> {
           ),
           bottomNavigationBar: isWide
               ? null
-              : NavigationBar(
+              : GlassNavigationBar(
                   selectedIndex: _index,
                   onDestinationSelected: (i) => setState(() => _index = i),
                   destinations: const [

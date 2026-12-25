@@ -10,6 +10,7 @@ import '../../providers/notification_provider.dart';
 import '../../providers/order_provider.dart';
 import '../../services/order_service.dart';
 import '../../widgets/airtel_collection_widget.dart';
+import '../../widgets/auth_gate_view.dart';
 import '../../widgets/momo_collection_widget.dart';
 import '../orders/order_detail_screen.dart';
 
@@ -227,6 +228,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final auth = context.watch<AuthProvider>();
     final cart = context.watch<CartProvider>();
     final orders = context.watch<OrderProvider>();
+
+    if (!auth.isAuthenticated) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Checkout')),
+        body: const AuthGateView(
+          icon: Icons.lock_outline,
+          title: 'Sign in to check out',
+          subtitle:
+              'Sign in or create an account with a valid session to place orders and pay.',
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Text('Checkout')),

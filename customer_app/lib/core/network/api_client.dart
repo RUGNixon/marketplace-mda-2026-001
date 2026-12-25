@@ -30,6 +30,11 @@ class ApiClient {
     _supabaseDio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
+          if (options.extra['skipAuth'] == true) {
+            options.headers.remove('Authorization');
+            handler.next(options);
+            return;
+          }
           final token = await _tokenStorage.getAccessToken();
           if (token != null && token.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $token';
@@ -42,6 +47,11 @@ class ApiClient {
     _expressDio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
+          if (options.extra['skipAuth'] == true) {
+            options.headers.remove('Authorization');
+            handler.next(options);
+            return;
+          }
           final token = await _tokenStorage.getAccessToken();
           if (token != null && token.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $token';

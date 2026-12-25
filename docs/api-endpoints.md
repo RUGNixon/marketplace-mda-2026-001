@@ -15,6 +15,7 @@
 - `GET /api/suppliers/me/summary` — Fetch supplier product counts, incoming order count, and paid sales total.
 - `GET /api/suppliers/admin` — Admin list of all suppliers (filterable by `status`).
 - `PATCH /api/suppliers/admin/:id/status` — Admin approve, reject, or suspend supplier (`reason` required for reject/suspend).
+- `GET /api/suppliers/:id` — Public approved supplier storefront profile, aggregate product rating summary, and all approved active products.
 
 ## Categories (`/api/categories`)
 - `GET /api/categories` — List active categories.

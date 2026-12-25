@@ -111,12 +111,19 @@ class HomeScreen extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(20),
                     gradient: const LinearGradient(
-                      colors: [Color(0xFF0F172A), Color(0xFF0D9488)],
+                      colors: [Color(0xFF3B190B), Color(0xFF9A3412), Color(0xFFF26B21)],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppTheme.primary.withValues(alpha: 0.22),
+                        blurRadius: 18,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
                   ),
                   child: Row(
                     children: [
@@ -155,7 +162,7 @@ class HomeScreen extends StatelessWidget {
                             const Text(
                               'Fresh arrivals, transparent prices in RWF, and Mobile Money checkout.',
                               style: TextStyle(
-                                color: Color(0xFFE2E8F0),
+                                color: Color(0xFFFFEFE5),
                                 fontSize: 13,
                               ),
                             ),
@@ -163,9 +170,12 @@ class HomeScreen extends StatelessWidget {
                             FilledButton(
                               onPressed: onOpenBrowseAll,
                               style: FilledButton.styleFrom(
-                                backgroundColor: Colors.white,
-                                foregroundColor: AppTheme.ink,
-                                minimumSize: const Size(0, 40),
+                                backgroundColor: AppTheme.primary,
+                                foregroundColor: Colors.white,
+                                side: BorderSide(
+                                  color: Colors.white.withValues(alpha: 0.45),
+                                ),
+                                minimumSize: const Size(0, 42),
                               ),
                               child: const Text('Explore Catalog'),
                             ),
@@ -292,7 +302,12 @@ class HomeScreen extends StatelessWidget {
             )
           else
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                0,
+                16,
+                24 + MediaQuery.paddingOf(context).bottom,
+              ),
               sliver: SliverGrid(
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 220,

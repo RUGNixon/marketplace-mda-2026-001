@@ -11,6 +11,7 @@ import '../../providers/catalog_provider.dart';
 import '../../widgets/quantity_stepper.dart';
 import '../../widgets/star_rating_widgets.dart';
 import '../auth/login_screen.dart';
+import '../suppliers/supplier_page.dart';
 
 class ProductDetailScreen extends StatefulWidget {
   const ProductDetailScreen({
@@ -170,13 +171,13 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                         fit: BoxFit.cover,
                                         memCacheWidth: 960,
                                         placeholder: (_, _) => Container(
-                                          color: const Color(0xFFF1F5F9),
+                                          color: AppTheme.cream,
                                           child: const Center(
                                             child: CircularProgressIndicator(),
                                           ),
                                         ),
                                         errorWidget: (_, _, _) => Container(
-                                          color: const Color(0xFFF1F5F9),
+                                          color: AppTheme.cream,
                                           child: const Icon(
                                             Icons.broken_image_outlined,
                                             size: 48,
@@ -187,7 +188,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                     )
                                   else
                                     Container(
-                                      color: const Color(0xFFF1F5F9),
+                                      color: AppTheme.cream,
                                       child: const Center(
                                         child: Icon(
                                           Icons.inventory_2_outlined,
@@ -241,11 +242,26 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                               size: 16),
                                           label: Text(product.categoryName!),
                                         ),
-                                      Chip(
+                                      ActionChip(
                                         avatar: const Icon(Icons.storefront,
                                             size: 16),
                                         label: Text(product.supplierName ??
                                             'Verified Supplier'),
+                                        onPressed: product.supplierId.isEmpty
+                                            ? null
+                                            : () {
+                                                Navigator.of(context).push(
+                                                  MaterialPageRoute(
+                                                    builder: (_) =>
+                                                        SupplierPage(
+                                                      supplierId:
+                                                          product.supplierId,
+                                                      initialSupplierName:
+                                                          product.supplierName,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
                                       ),
                                     ],
                                   ),
@@ -333,9 +349,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                       product.supplierAddress!.isNotEmpty) ...[
                                     const SizedBox(height: 18),
                                     Card(
+                                      clipBehavior: Clip.antiAlias,
                                       child: ListTile(
                                         leading: const Icon(
-                                            Icons.location_on_outlined),
+                                            Icons.storefront_outlined),
                                         title: Text(
                                           product.supplierName ?? 'Supplier',
                                           style: const TextStyle(
@@ -343,6 +360,23 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                         ),
                                         subtitle:
                                             Text(product.supplierAddress!),
+                                        trailing: const Icon(
+                                            Icons.chevron_right_rounded),
+                                        onTap: product.supplierId.isEmpty
+                                            ? null
+                                            : () {
+                                                Navigator.of(context).push(
+                                                  MaterialPageRoute(
+                                                    builder: (_) =>
+                                                        SupplierPage(
+                                                      supplierId:
+                                                          product.supplierId,
+                                                      initialSupplierName:
+                                                          product.supplierName,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
                                       ),
                                     ),
                                   ],

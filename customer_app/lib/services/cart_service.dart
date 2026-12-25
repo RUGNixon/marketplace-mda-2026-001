@@ -42,7 +42,7 @@ class CartService {
       queryParameters: {
         'cart_id': 'eq.$cartId',
         'select':
-            'id,product_id,quantity,added_at,product:product_id(id,name,price,currency,stock_quantity,unit,supplier:supplier_id(business_name),images:product_images(image_url,is_primary,sort_order))',
+            'id,product_id,quantity,added_at,product:product_id(id,name,price,currency,stock_quantity,unit,supplier:supplier_id(id,business_name),images:product_images(image_url,is_primary,sort_order))',
         'order': 'added_at.desc',
       },
     );

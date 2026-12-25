@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../core/utils/formatters.dart';
 import '../models/category_model.dart';
 import '../models/product_model.dart';
+import '../models/supplier_model.dart';
 import '../services/catalog_service.dart';
 
 class CatalogProvider extends ChangeNotifier {
@@ -135,6 +136,10 @@ class CatalogProvider extends ChangeNotifier {
     );
     await loadHome();
     return saved;
+  }
+
+  Future<SupplierStorefrontData?> getSupplierStorefront(String supplierId) {
+    return _catalogService.fetchSupplierStorefront(supplierId);
   }
 }
 

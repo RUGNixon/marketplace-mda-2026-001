@@ -76,9 +76,13 @@ class CatalogScreen extends StatelessWidget {
                           children: [
                             Icon(Icons.search, size: 18, color: AppTheme.muted),
                             SizedBox(width: 8),
-                            Text(
-                              'Search products...',
-                              style: TextStyle(color: AppTheme.muted),
+                            Expanded(
+                              child: Text(
+                                'Search products...',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: AppTheme.muted),
+                              ),
                             ),
                           ],
                         ),
@@ -170,7 +174,12 @@ class CatalogScreen extends StatelessWidget {
                       : RefreshIndicator(
                           onRefresh: catalog.refreshCatalog,
                           child: GridView.builder(
-                            padding: const EdgeInsets.all(16),
+                            padding: EdgeInsets.fromLTRB(
+                              16,
+                              16,
+                              16,
+                              16 + MediaQuery.paddingOf(context).bottom,
+                            ),
                             gridDelegate:
                                 const SliverGridDelegateWithMaxCrossAxisExtent(
                               maxCrossAxisExtent: 220,

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/constants/app_config.dart';
 import '../core/utils/formatters.dart';
 import '../models/product_model.dart';
+import '../screens/suppliers/supplier_page.dart';
 
 class ProductCard extends StatelessWidget {
   const ProductCard({
@@ -11,11 +12,13 @@ class ProductCard extends StatelessWidget {
     required this.product,
     required this.onTap,
     this.onAddToCart,
+    this.enableSupplierLink = true,
   });
 
   final ProductModel product;
   final VoidCallback onTap;
   final VoidCallback? onAddToCart;
+  final bool enableSupplierLink;
 
   @override
   Widget build(BuildContext context) {
@@ -39,14 +42,14 @@ class ProductCard extends StatelessWidget {
                       fit: BoxFit.cover,
                       memCacheWidth: 480,
                       placeholder: (_, _) => Container(
-                        color: const Color(0xFFF1F5F9),
+                        color: AppTheme.cream,
                         child: const Center(
                           child: Icon(Icons.image_outlined,
                               color: AppTheme.muted, size: 28),
                         ),
                       ),
                       errorWidget: (_, _, _) => Container(
-                        color: const Color(0xFFF1F5F9),
+                        color: AppTheme.cream,
                         child: const Center(
                           child: Icon(Icons.broken_image_outlined,
                               color: AppTheme.muted, size: 28),
@@ -55,7 +58,7 @@ class ProductCard extends StatelessWidget {
                     )
                   else
                     Container(
-                      color: const Color(0xFFF1F5F9),
+                      color: AppTheme.cream,
                       child: const Center(
                         child: Icon(Icons.inventory_2_outlined,
                             color: AppTheme.muted, size: 34),
@@ -95,16 +98,44 @@ class ProductCard extends StatelessWidget {
                       children: [
                         if (product.supplierName != null)
                           Expanded(
-                            child: Text(
-                              product.supplierName!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: AppTheme.muted,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
+                            child: (enableSupplierLink &&
+                                    product.supplierId.isNotEmpty)
+                                ? InkWell(
+                                    onTap: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => SupplierPage(
+                                            supplierId: product.supplierId,
+                                            initialSupplierName:
+                                                product.supplierName,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: Text(
+                                      product.supplierName!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: AppTheme.primaryDark,
+                                        fontWeight: FontWeight.w600,
+                                        decoration: TextDecoration.underline,
+                                        decorationColor: AppTheme.primary,
+                                      ),
+                                    ),
+                                  )
+                                : Text(
+                                    product.supplierName!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: AppTheme.muted,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
                           )
                         else
                           const Spacer(),
@@ -161,9 +192,11 @@ class ProductCard extends StatelessWidget {
                             tooltip: 'Add to cart',
                             style: IconButton.styleFrom(
                               backgroundColor: product.inStock
-                                  ? AppTheme.primary.withValues(alpha: 0.12)
-                                  : const Color(0xFFF1F5F9),
-                              foregroundColor: AppTheme.primaryDark,
+                                  ? AppTheme.primary
+                                  : AppTheme.cream,
+                              foregroundColor: product.inStock
+                                  ? Colors.white
+                                  : AppTheme.muted,
                               minimumSize: const Size(34, 34),
                               padding: EdgeInsets.zero,
                             ),

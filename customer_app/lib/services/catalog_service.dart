@@ -1,7 +1,10 @@
+import 'package:dio/dio.dart';
+
 import '../core/constants/app_config.dart';
 import '../core/network/api_client.dart';
 import '../models/category_model.dart';
 import '../models/product_model.dart';
+import '../models/supplier_model.dart';
 
 class CatalogService {
   CatalogService({required ApiClient apiClient}) : _api = apiClient;
@@ -14,9 +17,14 @@ class CatalogService {
       'created_at,supplier:supplier_id(business_name,business_address),category:category_id(name),'
       'images:product_images(id,image_url,is_primary,sort_order)';
 
+  static Options _publicOptions() => Options(extra: const {'skipAuth': true});
+
   Future<List<CategoryModel>> fetchCategories() async {
     if (AppConfig.useExpressBackend) {
-      final res = await _api.express.get<Map<String, dynamic>>('/categories');
+      final res = await _api.express.get<Map<String, dynamic>>(
+        '/categories',
+        options: _publicOptions(),
+      );
       final list = res.data?['categories'] as List? ?? const [];
       return list
           .whereType<Map<String, dynamic>>()
@@ -26,6 +34,7 @@ class CatalogService {
 
     final res = await _api.supabase.get<List<dynamic>>(
       '/rest/v1/categories',
+      options: _publicOptions(),
       queryParameters: {
         'select': 'id,name,slug,description,parent_id,image_url,sort_order',
         'is_active': 'eq.true',
@@ -46,6 +55,7 @@ class CatalogService {
     if (AppConfig.useExpressBackend) {
       final res = await _api.express.get<Map<String, dynamic>>(
         '/products',
+        options: _publicOptions(),
         queryParameters: {
           if (categoryId != null && categoryId.isNotEmpty)
             'category_id': categoryId,
@@ -86,6 +96,7 @@ class CatalogService {
 
     final res = await _api.supabase.get<List<dynamic>>(
       '/rest/v1/products',
+      options: _publicOptions(),
       queryParameters: queryParams,
     );
 
@@ -97,8 +108,10 @@ class CatalogService {
 
   Future<ProductModel?> fetchProductDetail(String productId) async {
     if (AppConfig.useExpressBackend) {
-      final res =
-          await _api.express.get<Map<String, dynamic>>('/products/$productId');
+      final res = await _api.express.get<Map<String, dynamic>>(
+        '/products/$productId',
+        options: _publicOptions(),
+      );
       final raw = res.data?['product'];
       if (raw is Map<String, dynamic>) return ProductModel.fromJson(raw);
       return null;
@@ -106,6 +119,7 @@ class CatalogService {
 
     final res = await _api.supabase.get<List<dynamic>>(
       '/rest/v1/products',
+      options: _publicOptions(),
       queryParameters: {
         'id': 'eq.$productId',
         'select': _productSelectFields,
@@ -119,8 +133,10 @@ class CatalogService {
 
   Future<List<ProductRatingModel>> fetchProductRatings(String productId) async {
     if (AppConfig.useExpressBackend) {
-      final res = await _api.express
-          .get<Map<String, dynamic>>('/products/$productId/ratings');
+      final res = await _api.express.get<Map<String, dynamic>>(
+        '/products/$productId/ratings',
+        options: _publicOptions(),
+      );
       final list = res.data?['ratings'] as List? ?? const [];
       return list
           .whereType<Map<String, dynamic>>()
@@ -130,6 +146,7 @@ class CatalogService {
 
     final res = await _api.supabase.get<List<dynamic>>(
       '/rest/v1/product_ratings',
+      options: _publicOptions(),
       queryParameters: {
         'product_id': 'eq.$productId',
         'select':
@@ -230,5 +247,69 @@ class CatalogService {
       });
     }
     return items;
+  }
+
+  Future<SupplierStorefrontData?> fetchSupplierStorefront(
+    String supplierId,
+  ) async {
+    if (AppConfig.useExpressBackend) {
+      final res = await _api.express.get<Map<String, dynamic>>(
+        '/suppliers/$supplierId',
+        options: _publicOptions(),
+      );
+      final rawSup = res.data?['supplier'];
+      if (rawSup is! Map<String, dynamic>) return null;
+      final supplier = SupplierModel.fromJson(rawSup);
+      final rawProducts = res.data?['products'] as List? ?? const [];
+      final products = rawProducts
+          .whereType<Map<String, dynamic>>()
+          .map(ProductModel.fromJson)
+          .toList();
+      return SupplierStorefrontData(
+        supplier: supplier,
+        products: products,
+        ratingSummary: SupplierRatingSummary.fromProducts(products),
+      );
+    }
+
+    final results = await Future.wait([
+      _api.supabase.get<List<dynamic>>(
+        '/rest/v1/supplier_profiles',
+        options: _publicOptions(),
+        queryParameters: {
+          'id': 'eq.$supplierId',
+          'status': 'eq.approved',
+          'select':
+              'id,business_name,business_description,business_phone,business_email,logo_url,business_address,status,created_at',
+          'limit': '1',
+        },
+      ),
+      _api.supabase.get<List<dynamic>>(
+        '/rest/v1/products',
+        options: _publicOptions(),
+        queryParameters: {
+          'supplier_id': 'eq.$supplierId',
+          'status': 'eq.approved',
+          'is_active': 'eq.true',
+          'select': _productSelectFields,
+          'order': 'created_at.desc',
+        },
+      ),
+    ]);
+
+    final supList = results[0].data ?? const [];
+    if (supList.isEmpty) return null;
+    final supplier =
+        SupplierModel.fromJson(supList.first as Map<String, dynamic>);
+    final products = (results[1].data ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(ProductModel.fromJson)
+        .toList();
+
+    return SupplierStorefrontData(
+      supplier: supplier,
+      products: products,
+      ratingSummary: SupplierRatingSummary.fromProducts(products),
+    );
   }
 }

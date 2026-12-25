@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -8,12 +10,14 @@ import 'package:customer_app/core/storage/token_storage.dart';
 import 'package:customer_app/core/utils/formatters.dart';
 import 'package:customer_app/models/notification_model.dart';
 import 'package:customer_app/models/product_model.dart';
+import 'package:customer_app/models/supplier_model.dart';
 import 'package:customer_app/providers/auth_provider.dart';
 import 'package:customer_app/providers/cart_provider.dart';
 import 'package:customer_app/providers/catalog_provider.dart';
 import 'package:customer_app/providers/notification_provider.dart';
 import 'package:customer_app/providers/order_provider.dart';
 import 'package:customer_app/screens/main_shell.dart';
+import 'package:customer_app/screens/suppliers/supplier_page.dart';
 import 'package:customer_app/services/auth_service.dart';
 import 'package:customer_app/services/cart_service.dart';
 import 'package:customer_app/services/catalog_service.dart';
@@ -497,6 +501,231 @@ void main() {
     expect(delivered.length, 2);
     expect(delivered.last.title, 'Payment Failed');
     expect(delivered.last.body, contains('ORD-2026-0101'));
+  });
+
+  test('SupplierRatingSummary computes exact aggregate average across all products', () {
+    const products = [
+      ProductModel(
+        id: 'p1',
+        supplierId: 'sup-1',
+        name: 'Coffee Beans',
+        price: 10000,
+        stockQuantity: 10,
+        ratingAvg: 5.0,
+        ratingCount: 4,
+        rating5Count: 4,
+      ),
+      ProductModel(
+        id: 'p2',
+        supplierId: 'sup-1',
+        name: 'Black Tea',
+        price: 6000,
+        stockQuantity: 8,
+        ratingAvg: 3.5,
+        ratingCount: 4,
+        rating4Count: 2,
+        rating3Count: 2,
+      ),
+    ];
+
+    // Total points = (4*5) + (2*4) + (2*3) = 20 + 8 + 6 = 34; 34 / 8 = 4.25
+    final summary = SupplierRatingSummary.fromProducts(products);
+    expect(summary.totalRatings, 8);
+    expect(summary.average, 4.25);
+    expect(summary.n5, 4);
+    expect(summary.n4, 2);
+    expect(summary.n3, 2);
+  });
+
+  testWidgets(
+      'SupplierPage displays supplier info, aggregate rating, most rated carousel, and category filtering',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(420, 920);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const supplier = SupplierModel(
+      id: 'sup-1',
+      businessName: 'Kigali Harvest',
+      businessDescription: 'Fresh farm produce delivered daily.',
+      businessAddress: 'KG 11 Ave, Kigali',
+      businessPhone: '0788123456',
+      businessEmail: 'sales@kigaliharvest.rw',
+    );
+    const products = [
+      ProductModel(
+        id: 'p1',
+        supplierId: 'sup-1',
+        categoryId: 'cat-coffee',
+        categoryName: 'Coffee',
+        name: 'Arabica Roast',
+        price: 12000,
+        stockQuantity: 10,
+        supplierName: 'Kigali Harvest',
+        ratingAvg: 5.0,
+        ratingCount: 2,
+        rating5Count: 2,
+      ),
+      ProductModel(
+        id: 'p2',
+        supplierId: 'sup-1',
+        categoryId: 'cat-tea',
+        categoryName: 'Tea',
+        name: 'Green Tea Box',
+        price: 7000,
+        stockQuantity: 6,
+        supplierName: 'Kigali Harvest',
+        ratingAvg: 4.0,
+        ratingCount: 2,
+        rating4Count: 2,
+      ),
+    ];
+
+    final storeData = SupplierStorefrontData(
+      supplier: supplier,
+      products: products,
+      ratingSummary: SupplierRatingSummary.fromProducts(products),
+    );
+
+    final tokenStorage = TokenStorage();
+    final apiClient = ApiClient(tokenStorage: tokenStorage);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider(
+            create: (_) => AuthProvider(authService: AuthService(apiClient: apiClient)),
+          ),
+          ChangeNotifierProvider(
+            create: (_) =>
+                CatalogProvider(catalogService: CatalogService(apiClient: apiClient)),
+          ),
+          ChangeNotifierProvider(
+            create: (_) => CartProvider(cartService: CartService(apiClient: apiClient)),
+          ),
+        ],
+        child: MaterialApp(
+          home: SupplierPage(
+            supplierId: 'sup-1',
+            initialData: storeData,
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.text('Kigali Harvest'), findsWidgets);
+    expect(find.text('Store Overview'), findsOneWidget);
+    expect(find.text('Verified Supplier'), findsOneWidget);
+    expect(find.text('Fresh farm produce delivered daily.'), findsOneWidget);
+    expect(find.text('KG 11 Ave, Kigali'), findsOneWidget);
+    expect(find.text('0788123456'), findsOneWidget);
+    expect(find.text('sales@kigaliharvest.rw'), findsOneWidget);
+    expect(find.text('4.5'), findsWidgets);
+    expect(find.text('Most Rated Products'), findsOneWidget);
+    expect(find.text('#1'), findsOneWidget);
+
+    // Tapping the clean 3D logo pedestal opens the full-size logo preview dialog
+    await tester.tap(find.byTooltip('Tap to inspect store logo'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Close logo preview'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close logo preview'));
+    await tester.pumpAndSettle();
+
+    // Drag to bring the sticky filter header & category chips into view
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -640));
+    await tester.pumpAndSettle();
+    expect(find.text('All Products (2)'), findsOneWidget);
+
+    await tester.tap(find.text('Coffee'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('All Products (1)'), findsOneWidget);
+  });
+
+  test('AuthService.isUsableJwt rejects empty, malformed, and expired tokens', () {
+    final now = DateTime.utc(2026, 12, 24, 12, 0);
+    final header = base64Url.encode(utf8.encode('{"alg":"HS256","typ":"JWT"}')).replaceAll('=', '');
+    String makeJwt(int expEpochSeconds) {
+      final payload = base64Url
+          .encode(utf8.encode('{"sub":"u1","exp":$expEpochSeconds}'))
+          .replaceAll('=', '');
+      return '$header.$payload.signature';
+    }
+
+    final validToken = makeJwt(now.add(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000);
+    final expiredToken = makeJwt(now.subtract(const Duration(minutes: 5)).millisecondsSinceEpoch ~/ 1000);
+
+    expect(AuthService.isUsableJwt(null, now: now), isFalse);
+    expect(AuthService.isUsableJwt('   ', now: now), isFalse);
+    expect(AuthService.isUsableJwt('a.not-json.c', now: now), isFalse);
+    expect(AuthService.isUsableJwt(expiredToken, now: now), isFalse);
+    expect(AuthService.isUsableJwt(validToken, now: now), isTrue);
+  });
+
+  testWidgets(
+      'Cart, Orders, and Account prompt guests to Sign In or Create Account when no JWT is present',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final tokenStorage = TokenStorage();
+    final apiClient = ApiClient(tokenStorage: tokenStorage);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider(
+            create: (_) => AuthProvider(authService: AuthService(apiClient: apiClient)),
+          ),
+          ChangeNotifierProvider(
+            create: (_) =>
+                CatalogProvider(catalogService: CatalogService(apiClient: apiClient)),
+          ),
+          ChangeNotifierProvider(
+            create: (_) => CartProvider(cartService: CartService(apiClient: apiClient)),
+          ),
+          ChangeNotifierProvider(
+            create: (_) => OrderProvider(orderService: OrderService(apiClient: apiClient)),
+          ),
+          ChangeNotifierProvider(
+            create: (_) => NotificationProvider(
+              notificationService: NotificationService(apiClient: apiClient),
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: MainShell()),
+      ),
+    );
+
+    // 1. Orders tab is gated with both Sign In and Create Account
+    await tester.tap(find.text('Orders'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in to track orders'), findsOneWidget);
+    expect(find.text('Sign In'), findsOneWidget);
+    expect(find.text('Create Account'), findsOneWidget);
+
+    // 2. Account tab is gated with both Sign In and Create Account
+    await tester.tap(find.text('Account').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in to your account'), findsOneWidget);
+    expect(find.text('Sign In'), findsOneWidget);
+    expect(find.text('Create Account'), findsOneWidget);
+
+    // 3. Cart FAB opens CartScreen gated with Sign In and Create Account, and Create Account opens RegisterScreen
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in to view your cart'), findsOneWidget);
+    expect(find.text('Sign In'), findsOneWidget);
+    expect(find.text('Create Account'), findsOneWidget);
+
+    await tester.tap(find.text('Create Account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Join the Marketplace'), findsOneWidget);
   });
 }
 

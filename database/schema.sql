@@ -968,8 +968,12 @@ CREATE POLICY supplier_profiles_update_own_or_admin ON public.supplier_profiles
     WITH CHECK (user_id = (SELECT private.current_app_user_id()) OR (SELECT private.is_admin()));
 
 -- CATEGORIES policies
-CREATE POLICY categories_public_read ON public.categories
-    FOR SELECT TO anon, authenticated
+CREATE POLICY categories_anon_read ON public.categories
+    FOR SELECT TO anon
+    USING (is_active = TRUE);
+
+CREATE POLICY categories_authenticated_read ON public.categories
+    FOR SELECT TO authenticated
     USING (is_active = TRUE OR (SELECT private.is_admin()));
 
 CREATE POLICY categories_admin_insert ON public.categories

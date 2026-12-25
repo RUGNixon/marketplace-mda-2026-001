@@ -1,15 +1,16 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/constants/app_config.dart';
-import '../../core/utils/formatters.dart';
+import '../../models/cart_item_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/cart_provider.dart';
-import '../../widgets/empty_state_view.dart';
-import '../../widgets/quantity_stepper.dart';
+import '../../widgets/ambient_food_backdrop.dart';
 import '../auth/login_screen.dart';
+import '../auth/register_screen.dart';
 import '../checkout/checkout_screen.dart';
+import '../products/product_detail_screen.dart';
+import '../suppliers/supplier_page.dart';
+import 'widgets/cart_3d_widgets.dart';
 
 class CartScreen extends StatelessWidget {
   const CartScreen({
@@ -21,222 +22,283 @@ class CartScreen extends StatelessWidget {
   final VoidCallback onBrowseCatalog;
   final bool showAppBar;
 
-  @override
-  Widget build(BuildContext context) {
-    final auth = context.watch<AuthProvider>();
-    final cart = context.watch<CartProvider>();
+  List<({String key, String? supplierId, String supplierName, List<CartItemModel> items})>
+      _groupBySupplier(List<CartItemModel> items) {
+    final order = <String>[];
+    final grouped = <String, List<CartItemModel>>{};
+    final meta = <String, ({String? id, String name})>{};
 
-    Widget body;
+    for (final item in items) {
+      final hasId = item.supplierId != null && item.supplierId!.trim().isNotEmpty;
+      final name = (item.supplierName != null && item.supplierName!.trim().isNotEmpty)
+          ? item.supplierName!.trim()
+          : 'Verified Supplier';
+      final key = hasId ? 'id:${item.supplierId!.trim()}' : 'name:$name';
 
-    if (!auth.isAuthenticated) {
-      body = EmptyStateView(
-        icon: Icons.shopping_cart_outlined,
-        title: 'Sign in to view your cart',
-        subtitle:
-            'Your shopping cart syncs across sessions once you sign in.',
-        actionLabel: 'Sign In',
-        onAction: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const LoginScreen()),
-          );
-        },
-      );
-    } else if (cart.loading && cart.items.isEmpty) {
-      body = const Center(child: CircularProgressIndicator());
-    } else if (cart.items.isEmpty) {
-      body = EmptyStateView(
-        icon: Icons.remove_shopping_cart_outlined,
-        title: 'Your cart is empty',
-        subtitle:
-            'Browse products from verified suppliers and add items to your cart.',
-        actionLabel: 'Browse Products',
-        onAction: onBrowseCatalog,
-      );
-    } else {
-      final uid = auth.user!.id;
-      body = Column(
-        children: [
-          if (cart.error != null)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFEE2E2),
-                borderRadius: BorderRadius.circular(10),
+      if (!grouped.containsKey(key)) {
+        order.add(key);
+        grouped[key] = <CartItemModel>[];
+        meta[key] = (id: hasId ? item.supplierId!.trim() : null, name: name);
+      }
+      grouped[key]!.add(item);
+    }
+
+    return order
+        .map(
+          (k) => (
+            key: k,
+            supplierId: meta[k]!.id,
+            supplierName: meta[k]!.name,
+            items: grouped[k]!,
+          ),
+        )
+        .toList();
+  }
+
+  Widget _buildGuestState(BuildContext context, CartPalette p) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Cart3DIllustration(
+                mainIcon: Icons.shopping_cart_outlined,
+                leftBadgeIcon: Icons.verified_user_rounded,
+                rightBadgeIcon: Icons.key_rounded,
               ),
-              child: Text(
-                cart.error!,
-                style: const TextStyle(
-                  color: Color(0xFF991B1B),
-                  fontWeight: FontWeight.w600,
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(22),
+                decoration: BoxDecoration(
+                  color: p.cardSurface,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: p.border),
+                  boxShadow: [
+                    BoxShadow(
+                      color: p.shadowColor,
+                      blurRadius: 26,
+                      offset: const Offset(0, 14),
+                    ),
+                    BoxShadow(
+                      color: p.highlightEdge,
+                      blurRadius: 0,
+                      offset: const Offset(0, -1),
+                    ),
+                  ],
                 ),
-              ),
-            ),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: () => cart.loadCart(uid),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: ListView.separated(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: cart.items.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    itemBuilder: (context, index) {
-                      final item = cart.items[index];
-                      return Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
-                                child: SizedBox(
-                                  width: 76,
-                                  height: 76,
-                                  child: item.imageUrl != null
-                                      ? CachedNetworkImage(
-                                          imageUrl: item.imageUrl!,
-                                          fit: BoxFit.cover,
-                                          memCacheWidth: 240,
-                                        )
-                                      : Container(
-                                          color: const Color(0xFFF1F5F9),
-                                          child: const Icon(
-                                            Icons.inventory_2_outlined,
-                                            color: AppTheme.muted,
-                                          ),
-                                        ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    if (item.supplierName != null)
-                                      Text(
-                                        item.supplierName!,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: AppTheme.muted,
-                                        ),
-                                      ),
-                                    Text(
-                                      item.productName,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      Formatters.currency(
-                                          item.price, item.currency),
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppTheme.primaryDark,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    Row(
-                                      children: [
-                                        QuantityStepper(
-                                          quantity: item.quantity,
-                                          maxQuantity: item.stockQuantity > 0
-                                              ? item.stockQuantity
-                                              : 1,
-                                          disabled: cart.updating,
-                                          onChanged: (nextQty) =>
-                                              cart.updateQuantity(
-                                            userId: uid,
-                                            item: item,
-                                            nextQuantity: nextQty,
-                                          ),
-                                        ),
-                                        const Spacer(),
-                                        IconButton(
-                                          tooltip: 'Remove item',
-                                          onPressed: cart.updating
-                                              ? null
-                                              : () => cart.removeItem(
-                                                    userId: uid,
-                                                    itemId: item.id,
-                                                  ),
-                                          icon: const Icon(
-                                            Icons.delete_outline,
-                                            color: Color(0xFFB91C1C),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Sign in to view your cart',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                        color: p.ink,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Sign in or create an account to save items across verified suppliers and check out seamlessly.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13.8,
+                        color: p.muted,
+                        height: 1.45,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    CartTactileButton(
+                      label: 'Sign In',
+                      icon: Icons.login_rounded,
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const LoginScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 50,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const RegisterScreen(),
+                            ),
+                          );
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: p.ink,
+                          backgroundColor: p.elevatedSurface,
+                          side: BorderSide(color: p.border),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(15),
                           ),
                         ),
-                      );
-                    },
-                  ),
+                        icon: Icon(
+                          Icons.person_add_alt_1_rounded,
+                          size: 18,
+                          color: p.primary,
+                        ),
+                        label: const Text(
+                          'Create Account',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
+            ],
           ),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: const BoxDecoration(
-              color: AppTheme.surface,
-              border: Border(top: BorderSide(color: AppTheme.border)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Subtotal (${cart.totalCount} item${cart.totalCount == 1 ? '' : 's'})',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              color: AppTheme.muted,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            Formatters.currency(cart.subtotal, cart.currency),
-                            style: const TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w800,
-                              color: AppTheme.ink,
-                            ),
-                          ),
-                        ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyCartState(BuildContext context, CartPalette p) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Cart3DIllustration(
+                mainIcon: Icons.shopping_bag_outlined,
+                leftBadgeIcon: Icons.auto_awesome_rounded,
+                rightBadgeIcon: Icons.storefront_rounded,
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(22),
+                decoration: BoxDecoration(
+                  color: p.cardSurface,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: p.border),
+                  boxShadow: [
+                    BoxShadow(
+                      color: p.shadowColor,
+                      blurRadius: 26,
+                      offset: const Offset(0, 14),
+                    ),
+                    BoxShadow(
+                      color: p.highlightEdge,
+                      blurRadius: 0,
+                      offset: const Offset(0, -1),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Your cart is empty',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w900,
+                        color: p.ink,
+                        letterSpacing: -0.3,
                       ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          onPressed: cart.updating
-                              ? null
-                              : () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => const CheckoutScreen(),
-                                    ),
-                                  );
-                                },
-                          child: const Text('Proceed to Checkout'),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Discover fresh arrivals from verified suppliers across Rwanda and add your favorites here.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13.8,
+                        color: p.muted,
+                        height: 1.45,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _FeaturePill(
+                          icon: Icons.verified_outlined,
+                          label: 'Verified Stores',
+                          palette: p,
+                        ),
+                        _FeaturePill(
+                          icon: Icons.phone_android_rounded,
+                          label: 'Mobile Money',
+                          palette: p,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    CartTactileButton(
+                      label: 'Browse Products',
+                      icon: Icons.explore_outlined,
+                      trailingIcon: Icons.arrow_forward_rounded,
+                      onPressed: onBrowseCatalog,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPopulatedCart(
+    BuildContext context, {
+    required String userId,
+    required CartProvider cart,
+    required CartPalette p,
+  }) {
+    final groups = _groupBySupplier(cart.items);
+
+    return Column(
+      children: [
+        if (cart.error != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: p.dangerSoft,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: p.danger.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        color: p.danger,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          cart.error!,
+                          style: TextStyle(
+                            color: p.danger,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ],
@@ -245,16 +307,199 @@ class CartScreen extends StatelessWidget {
               ),
             ),
           ),
-        ],
+        Expanded(
+          child: RefreshIndicator(
+            color: p.primary,
+            onRefresh: () => cart.loadCart(userId),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                  children: [
+                    CartOverviewBanner(
+                      supplierCount: groups.length,
+                      totalUnits: cart.totalCount,
+                    ),
+                    const SizedBox(height: 14),
+                    for (int idx = 0; idx < groups.length; idx++) ...[
+                      if (idx > 0) const SizedBox(height: 14),
+                      SupplierCartGroupCard(
+                        supplierId: groups[idx].supplierId,
+                        supplierName: groups[idx].supplierName,
+                        items: groups[idx].items,
+                        currency: cart.currency,
+                        updating: cart.updating,
+                        onOpenSupplier: groups[idx].supplierId == null
+                            ? null
+                            : () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => SupplierPage(
+                                      supplierId: groups[idx].supplierId!,
+                                      initialSupplierName:
+                                          groups[idx].supplierName,
+                                    ),
+                                  ),
+                                );
+                              },
+                        onOpenProduct: (item) {
+                          if (item.productId.isEmpty) return;
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => ProductDetailScreen(
+                                productId: item.productId,
+                              ),
+                            ),
+                          );
+                        },
+                        onQuantityChanged: (item, nextQty) =>
+                            cart.updateQuantity(
+                          userId: userId,
+                          item: item,
+                          nextQuantity: nextQty,
+                        ),
+                        onRemoveItem: (item) => cart.removeItem(
+                          userId: userId,
+                          itemId: item.id,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    Center(
+                      child: TextButton.icon(
+                        onPressed: onBrowseCatalog,
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          foregroundColor: p.primary,
+                        ),
+                        icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
+                        label: const Text(
+                          'Continue Shopping',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        CartCheckoutDock(
+          totalCount: cart.totalCount,
+          supplierCount: groups.length,
+          subtotal: cart.subtotal,
+          currency: cart.currency,
+          updating: cart.updating,
+          onCheckout: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const CheckoutScreen()),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    final cart = context.watch<CartProvider>();
+    final p = CartPalette.of(context);
+
+    Widget content;
+    if (!auth.isAuthenticated) {
+      content = _buildGuestState(context, p);
+    } else if (cart.loading && cart.items.isEmpty) {
+      content = Center(
+        child: CircularProgressIndicator(color: p.primary),
+      );
+    } else if (cart.items.isEmpty) {
+      content = _buildEmptyCartState(context, p);
+    } else {
+      content = _buildPopulatedCart(
+        context,
+        userId: auth.user!.id,
+        cart: cart,
+        p: p,
       );
     }
 
-    if (!showAppBar) return body;
+    final innerLayout = showAppBar
+        ? SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                CartTopBar(
+                  itemCount: cart.totalCount,
+                  isAuthenticated: auth.isAuthenticated,
+                  updating: cart.updating,
+                ),
+                Expanded(child: content),
+              ],
+            ),
+          )
+        : content;
+
+    final decorated = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [p.bgTop, p.bgBottom],
+        ),
+      ),
+      child: !auth.isAuthenticated
+          ? AmbientFoodBackdrop(child: innerLayout)
+          : innerLayout,
+    );
+
+    if (!showAppBar) return decorated;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Shopping Cart')),
-      body: body,
+      backgroundColor: p.bgBottom,
+      body: decorated,
     );
   }
 }
 
+class _FeaturePill extends StatelessWidget {
+  const _FeaturePill({
+    required this.icon,
+    required this.label,
+    required this.palette,
+  });
+
+  final IconData icon;
+  final String label;
+  final CartPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      decoration: BoxDecoration(
+        color: palette.elevatedSurface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: palette.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: palette.primary),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: palette.ink,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

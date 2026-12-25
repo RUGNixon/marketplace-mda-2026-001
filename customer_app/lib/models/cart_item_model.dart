@@ -8,6 +8,7 @@ class CartItemModel {
     required this.quantity,
     required this.stockQuantity,
     this.unit = 'piece',
+    this.supplierId,
     this.supplierName,
     this.imageUrl,
   });
@@ -20,6 +21,7 @@ class CartItemModel {
   final int quantity;
   final int stockQuantity;
   final String unit;
+  final String? supplierId;
   final String? supplierName;
   final String? imageUrl;
 
@@ -58,6 +60,8 @@ class CartItemModel {
           (product?['stock_quantity'] as num?)?.toInt() ??
           0,
       unit: (json['unit'] ?? product?['unit'] ?? 'piece').toString(),
+      supplierId: json['supplier_id']?.toString() ??
+          supplier?['id']?.toString(),
       supplierName: json['supplier_name']?.toString() ??
           supplier?['business_name']?.toString(),
       imageUrl: resolvedImage,
