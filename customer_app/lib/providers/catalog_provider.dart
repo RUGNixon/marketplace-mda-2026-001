@@ -14,6 +14,10 @@ class CatalogProvider extends ChangeNotifier {
   List<CategoryModel> _categories = const [];
   List<ProductModel> _products = const [];
   List<ProductModel> _newArrivals = const [];
+  List<ProductModel> _mostRated = const [];
+  List<ProductModel> _popularProducts = const [];
+  Map<String, int> _popularOrderCounts = const {};
+  List<SupplierModel> _suppliers = const [];
   List<ProductModel> _searchResults = const [];
 
   String? _selectedCategoryId;
@@ -25,6 +29,10 @@ class CatalogProvider extends ChangeNotifier {
   List<CategoryModel> get categories => _categories;
   List<ProductModel> get products => _products;
   List<ProductModel> get newArrivals => _newArrivals;
+  List<ProductModel> get mostRated => _mostRated;
+  List<ProductModel> get popularProducts => _popularProducts;
+  int orderCountFor(String productId) => _popularOrderCounts[productId] ?? 0;
+  List<SupplierModel> get suppliers => _suppliers;
   List<ProductModel> get searchResults => _searchResults;
   String? get selectedCategoryId => _selectedCategoryId;
   String get sort => _sort;
@@ -43,15 +51,46 @@ class CatalogProvider extends ChangeNotifier {
           categoryId: _selectedCategoryId,
           sort: _sort,
         ),
+        _catalogService.fetchSuppliers(),
+        _catalogService.fetchPopularProductIds(limit: 10),
       ]);
       _categories = results[0] as List<CategoryModel>;
       _products = results[1] as List<ProductModel>;
-      if (_selectedCategoryId == null && _sort == 'newest') {
-        _newArrivals = _products.take(8).toList();
-      } else if (_newArrivals.isEmpty) {
-        _newArrivals =
-            (await _catalogService.fetchProducts(sort: 'newest')).take(8).toList();
+      _suppliers = results[2] as List<SupplierModel>;
+      final popularRows =
+          results[3] as List<({String productId, int totalOrdered})>;
+
+      final allProducts = (_selectedCategoryId == null && _sort == 'newest')
+          ? _products
+          : await _catalogService.fetchProducts(sort: 'newest');
+
+      _newArrivals = allProducts.take(8).toList();
+
+      // Most Rated: products with ratings between 4.0 and 5.0
+      final highRated = allProducts
+          .where((p) =>
+              p.ratingCount > 0 && p.ratingAvg >= 4.0 && p.ratingAvg <= 5.0)
+          .toList()
+        ..sort((a, b) {
+          final cmp = b.ratingAvg.compareTo(a.ratingAvg);
+          if (cmp != 0) return cmp;
+          return b.ratingCount.compareTo(a.ratingCount);
+        });
+      _mostRated = highRated.take(10).toList();
+
+      // Popular Products: most ordered products in descending order
+      final byId = {for (final p in allProducts) p.id: p};
+      final counts = <String, int>{};
+      final popular = <ProductModel>[];
+      for (final row in popularRows) {
+        final match = byId[row.productId];
+        if (match != null) {
+          popular.add(match);
+          counts[row.productId] = row.totalOrdered;
+        }
       }
+      _popularProducts = popular;
+      _popularOrderCounts = counts;
     } catch (e) {
       _error = Formatters.extractError(e);
     } finally {

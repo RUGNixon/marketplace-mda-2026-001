@@ -6,6 +6,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/notification_provider.dart';
 import '../../providers/order_provider.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/ambient_food_backdrop.dart';
 import 'auth_validators.dart';
 import 'widgets/auth_3d_widgets.dart';
@@ -340,6 +341,28 @@ class _AuthFlowScreenState extends State<AuthFlowScreen> {
 
     if (res.user != null) {
       final uid = res.user!.id;
+      await Future.wait([
+        context.read<CartProvider>().loadCart(uid),
+        context.read<OrderProvider>().loadOrders(uid),
+        context.read<NotificationProvider>().loadNotifications(uid),
+      ]);
+      if (mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop(true);
+      }
+    } else if (auth.error != null) {
+      HapticFeedback.mediumImpact();
+      setState(() => _shakeCount++);
+    }
+  }
+
+  Future<void> _submitSocial(SocialAuthProvider provider) async {
+    FocusScope.of(context).unfocus();
+    final auth = context.read<AuthProvider>();
+    final ok = await auth.signInWithSocial(provider);
+    if (!mounted) return;
+
+    if (ok) {
+      final uid = auth.user?.id;
       await Future.wait([
         context.read<CartProvider>().loadCart(uid),
         context.read<OrderProvider>().loadOrders(uid),
@@ -696,9 +719,27 @@ class _AuthFlowScreenState extends State<AuthFlowScreen> {
                                     icon: _isSignUp
                                         ? Icons.person_add_alt_1_rounded
                                         : Icons.login_rounded,
-                                    loading: auth.busy,
+                                    loading: auth.busy &&
+                                        auth.activeSocialProvider == null,
+                                    disabled: auth.busy &&
+                                        auth.activeSocialProvider != null,
                                     onPressed: _submit,
                                   ),
+                                ),
+
+                                const SizedBox(height: 18),
+
+                                // Google & Apple Sign-In options
+                                SocialAuthSection(
+                                  loadingGoogle: auth.activeSocialProvider ==
+                                      SocialAuthProvider.google,
+                                  loadingApple: auth.activeSocialProvider ==
+                                      SocialAuthProvider.apple,
+                                  disabled: auth.busy,
+                                  onGooglePressed: () =>
+                                      _submitSocial(SocialAuthProvider.google),
+                                  onApplePressed: () =>
+                                      _submitSocial(SocialAuthProvider.apple),
                                 ),
 
                                 const SizedBox(height: 14),

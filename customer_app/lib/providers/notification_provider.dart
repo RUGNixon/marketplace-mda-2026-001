@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../core/storage/token_storage.dart';
 import '../core/utils/formatters.dart';
 import '../models/notification_model.dart';
 import '../services/local_notification_service.dart';
@@ -9,14 +10,17 @@ class NotificationProvider extends ChangeNotifier {
   NotificationProvider({
     required this._notificationService,
     LocalNotificationService? localNotificationService,
+    this.tokenStorage,
   }) : _localNotifications = localNotificationService;
 
   final NotificationService _notificationService;
   final LocalNotificationService? _localNotifications;
+  final TokenStorage? tokenStorage;
 
   List<NotificationModel> _notifications = const [];
   bool _loading = false;
   String? _error;
+  bool _phoneNotificationsEnabled = true;
 
   String? _activeUserId;
   bool _hasLoadedOnce = false;
@@ -31,7 +35,24 @@ class NotificationProvider extends ChangeNotifier {
   List<NotificationModel> get notifications => _notifications;
   bool get loading => _loading;
   String? get error => _error;
+  bool get phoneNotificationsEnabled => _phoneNotificationsEnabled;
   int get unreadCount => _notifications.where((n) => !n.isRead).length;
+
+  Future<void> loadPreferences() async {
+    final storage = tokenStorage;
+    if (storage == null) return;
+    _phoneNotificationsEnabled = await storage.getPhoneNotificationsEnabled();
+    notifyListeners();
+  }
+
+  Future<void> setPhoneNotificationsEnabled(bool enabled) async {
+    _phoneNotificationsEnabled = enabled;
+    notifyListeners();
+    await tokenStorage?.setPhoneNotificationsEnabled(enabled);
+    if (enabled) {
+      await _localNotifications?.initialize();
+    }
+  }
 
   static String _paymentDedupKey(String orderId, String type) =>
       'payment:$orderId:$type';
@@ -75,6 +96,7 @@ class NotificationProvider extends ChangeNotifier {
 
         if (!alreadySeen &&
             !n.isRead &&
+            _phoneNotificationsEnabled &&
             _paymentNotificationTypes.contains(n.type)) {
           final idKey = (n.referenceType == 'order' && n.referenceId != null)
               ? _paymentDedupKey(n.referenceId!, n.type)
@@ -110,6 +132,7 @@ class NotificationProvider extends ChangeNotifier {
       return false;
     }
 
+    if (!_phoneNotificationsEnabled) return false;
     final service = _localNotifications;
     if (service == null) return false;
 

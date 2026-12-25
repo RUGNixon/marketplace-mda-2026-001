@@ -1,24 +1,33 @@
 import 'dart:math' as math;
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/constants/app_config.dart';
 import '../../../models/customer_address_model.dart';
 import '../../../models/user_model.dart';
 import 'auth_3d_widgets.dart';
 
 /// 3D geometric customer identity hero card displayed at the top of the Account screen.
+/// Features a centered circular profile picture with a camera upload button,
+/// followed by the user's name, email, and Verified Customer badge, plus the
+/// notifications bell icon in the top-right corner.
 class AccountIdentityHero3D extends StatelessWidget {
   const AccountIdentityHero3D({
     super.key,
     required this.user,
     required this.unreadNotifications,
     required this.onOpenNotifications,
+    this.onChangeAvatar,
+    this.uploadingAvatar = false,
   });
 
   final UserModel user;
   final int unreadNotifications;
   final VoidCallback onOpenNotifications;
+  final VoidCallback? onChangeAvatar;
+  final bool uploadingAvatar;
 
   String _initials(String fullName) {
     final parts = fullName
@@ -33,8 +42,12 @@ class AccountIdentityHero3D extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasAvatar =
+        user.avatarUrl != null && user.avatarUrl!.trim().isNotEmpty;
     final hasPhone =
         user.phoneNumber != null && user.phoneNumber!.trim().isNotEmpty;
+    final contactLine =
+        hasPhone ? '${user.email} • ${user.phoneNumber!.trim()}' : user.email;
 
     return Container(
       decoration: BoxDecoration(
@@ -59,223 +72,254 @@ class AccountIdentityHero3D extends StatelessWidget {
             const Positioned.fill(
               child: CustomPaint(painter: _AccountHeroBackdropPainter()),
             ),
+            // Top-right 48x48 glass Notifications bell button
+            Positioned(
+              top: 14,
+              right: 14,
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: Material(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.28),
+                    ),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: onOpenNotifications,
+                    child: Tooltip(
+                      message: 'Notifications',
+                      child: Center(
+                        child: Badge(
+                          isLabelVisible: unreadNotifications > 0,
+                          label: Text(
+                            unreadNotifications > 9
+                                ? '9+'
+                                : '$unreadNotifications',
+                          ),
+                          child: const Icon(
+                            Icons.notifications_outlined,
+                            color: Colors.white,
+                            size: 21,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
             Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // 3D frosted monogram avatar pedestal
-                      Stack(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+              child: SizedBox(
+                width: double.infinity,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    // Centered circular profile picture + camera upload button
+                    SizedBox(
+                      width: 108,
+                      height: 104,
+                      child: Stack(
+                        alignment: Alignment.center,
                         clipBehavior: Clip.none,
                         children: [
                           Container(
-                            width: 64,
-                            height: 64,
-                            alignment: Alignment.center,
+                            width: 96,
+                            height: 96,
+                            padding: const EdgeInsets.all(3),
                             decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  Colors.white.withValues(alpha: 0.26),
-                                  Colors.white.withValues(alpha: 0.10),
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(20),
+                              shape: BoxShape.circle,
                               border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.45),
-                                width: 1.5,
+                                color: Colors.white.withValues(alpha: 0.85),
+                                width: 2.5,
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.24),
-                                  blurRadius: 14,
-                                  offset: const Offset(0, 6),
+                                  color: Colors.black.withValues(alpha: 0.28),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 8),
                                 ),
                               ],
                             ),
-                            child: Text(
-                              _initials(user.fullName),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 22,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: -0.5,
-                              ),
+                            child: ClipOval(
+                              child: uploadingAvatar
+                                  ? Container(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.18),
+                                      child: const Center(
+                                        child: SizedBox(
+                                          width: 24,
+                                          height: 24,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.5,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  : hasAvatar
+                                      ? CachedNetworkImage(
+                                          imageUrl: user.avatarUrl!,
+                                          fit: BoxFit.cover,
+                                          memCacheWidth: 280,
+                                          placeholder: (_, _) =>
+                                              _avatarInitials(user.fullName),
+                                          errorWidget: (_, _, _) =>
+                                              _avatarInitials(user.fullName),
+                                        )
+                                      : _avatarInitials(user.fullName),
                             ),
                           ),
-                          if (user.isActive)
-                            Positioned(
-                              right: -2,
-                              bottom: -2,
-                              child: Container(
-                                width: 18,
-                                height: 18,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF10B981),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: const Color(0xFF3B190B),
-                                    width: 2.5,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.28),
-                                ),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.verified_rounded,
-                                    size: 12,
-                                    color: Color(0xFFFDE68A),
-                                  ),
-                                  SizedBox(width: 4),
-                                  Flexible(
-                                    child: Text(
-                                      'Verified Customer',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 10.8,
-                                        fontWeight: FontWeight.w800,
+                          // Camera button to upload/replace profile photo
+                          Positioned(
+                            right: -2,
+                            bottom: -2,
+                            child: Tooltip(
+                              message: 'Change profile photo',
+                              child: SizedBox(
+                                width: 48,
+                                height: 48,
+                                child: Material(
+                                  color: Colors.transparent,
+                                  child: InkWell(
+                                    onTap: uploadingAvatar
+                                        ? null
+                                        : onChangeAvatar,
+                                    customBorder: const CircleBorder(),
+                                    child: Center(
+                                      child: Container(
+                                        width: 34,
+                                        height: 34,
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.primary,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: Colors.white,
+                                            width: 2.2,
+                                          ),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black
+                                                  .withValues(alpha: 0.28),
+                                              blurRadius: 8,
+                                              offset: const Offset(0, 3),
+                                            ),
+                                          ],
+                                        ),
+                                        child: const Icon(
+                                          Icons.camera_alt_rounded,
+                                          size: 16,
+                                          color: Colors.white,
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 7),
-                            Text(
-                              user.fullName,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: -0.4,
-                                height: 1.15,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              user.email,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.82),
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      // 48x48 glass Notifications bell button
-                      SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: Material(
-                          color: Colors.white.withValues(alpha: 0.16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            side: BorderSide(
-                              color: Colors.white.withValues(alpha: 0.28),
-                            ),
-                          ),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(14),
-                            onTap: onOpenNotifications,
-                            child: Tooltip(
-                              message: 'Notifications',
-                              child: Center(
-                                child: Badge(
-                                  isLabelVisible: unreadNotifications > 0,
-                                  label: Text(
-                                    unreadNotifications > 9
-                                        ? '9+'
-                                        : '$unreadNotifications',
-                                  ),
-                                  child: const Icon(
-                                    Icons.notifications_outlined,
-                                    color: Colors.white,
-                                    size: 21,
-                                  ),
                                 ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (hasPhone) ...[
-                    const SizedBox(height: 14),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.22),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.phone_rounded,
-                            size: 13.5,
-                            color: Color(0xFFFDE68A),
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              user.phoneNumber!.trim(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12.2,
-                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
                         ],
                       ),
                     ),
+                    const SizedBox(height: 12),
+
+                    // Name below profile picture
+                    Text(
+                      user.fullName,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 21,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.4,
+                        height: 1.15,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+
+                    // Email (and phone if set)
+                    Text(
+                      contactLine,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.86),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Verified Customer badge
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.30),
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.verified_rounded,
+                            size: 13.5,
+                            color: Color(0xFFFDE68A),
+                          ),
+                          SizedBox(width: 5),
+                          Text(
+                            'Verified Customer',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
-                ],
+                ),
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _avatarInitials(String fullName) {
+    return Container(
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.white.withValues(alpha: 0.28),
+            Colors.white.withValues(alpha: 0.12),
+          ],
+        ),
+      ),
+      child: Text(
+        _initials(fullName),
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 30,
+          fontWeight: FontWeight.w900,
+          letterSpacing: -0.5,
         ),
       ),
     );

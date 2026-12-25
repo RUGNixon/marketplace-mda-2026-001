@@ -894,3 +894,253 @@ class _ShakeWidgetState extends State<ShakeWidget>
   }
 }
 
+/// Clean divider + tactile 3D "Continue with Google" and "Continue with Apple" buttons.
+class SocialAuthSection extends StatelessWidget {
+  const SocialAuthSection({
+    super.key,
+    required this.onGooglePressed,
+    required this.onApplePressed,
+    this.loadingGoogle = false,
+    this.loadingApple = false,
+    this.disabled = false,
+  });
+
+  final VoidCallback onGooglePressed;
+  final VoidCallback onApplePressed;
+  final bool loadingGoogle;
+  final bool loadingApple;
+  final bool disabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = AuthPalette.of(context);
+    final appleBg = p.isDark ? const Color(0xFFFAF6F0) : const Color(0xFF1A1411);
+    final appleFg = p.isDark ? const Color(0xFF1A1411) : Colors.white;
+    final appleLip =
+        p.isDark ? const Color(0xFFD6CBBF) : const Color(0xFF090706);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Divider(color: p.border, thickness: 1)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                'or continue with',
+                style: TextStyle(
+                  fontSize: 12.2,
+                  fontWeight: FontWeight.w700,
+                  color: p.muted,
+                  letterSpacing: 0.15,
+                ),
+              ),
+            ),
+            Expanded(child: Divider(color: p.border, thickness: 1)),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _TactileSocialButton(
+          key: const Key('social_google_button'),
+          label: 'Continue with Google',
+          backgroundColor: p.inputSurface,
+          foregroundColor: p.ink,
+          borderColor: p.border,
+          lipColor: p.isDark ? const Color(0xFF140D09) : const Color(0xFFDFD3C3),
+          loading: loadingGoogle,
+          disabled: disabled,
+          leading: const _GoogleLogoMark(size: 20),
+          onPressed: onGooglePressed,
+        ),
+        const SizedBox(height: 11),
+        _TactileSocialButton(
+          key: const Key('social_apple_button'),
+          label: 'Continue with Apple',
+          backgroundColor: appleBg,
+          foregroundColor: appleFg,
+          borderColor: p.isDark ? p.border : const Color(0xFF2D241F),
+          lipColor: appleLip,
+          loading: loadingApple,
+          disabled: disabled,
+          leading: Icon(Icons.apple, size: 22, color: appleFg),
+          onPressed: onApplePressed,
+        ),
+      ],
+    );
+  }
+}
+
+class _TactileSocialButton extends StatefulWidget {
+  const _TactileSocialButton({
+    super.key,
+    required this.label,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.borderColor,
+    required this.lipColor,
+    required this.leading,
+    required this.onPressed,
+    this.loading = false,
+    this.disabled = false,
+  });
+
+  final String label;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final Color borderColor;
+  final Color lipColor;
+  final Widget leading;
+  final VoidCallback onPressed;
+  final bool loading;
+  final bool disabled;
+
+  @override
+  State<_TactileSocialButton> createState() => _TactileSocialButtonState();
+}
+
+class _TactileSocialButtonState extends State<_TactileSocialButton> {
+  bool _pressed = false;
+
+  bool get _interactive => !widget.loading && !widget.disabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final depth = _pressed ? 1.0 : 3.5;
+
+    return GestureDetector(
+      onTapDown: _interactive ? (_) => setState(() => _pressed = true) : null,
+      onTapUp: _interactive ? (_) => setState(() => _pressed = false) : null,
+      onTapCancel: _interactive ? () => setState(() => _pressed = false) : null,
+      onTap: _interactive ? widget.onPressed : null,
+      child: Semantics(
+        button: true,
+        enabled: _interactive,
+        label: widget.label,
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 160),
+          opacity: widget.disabled && !widget.loading ? 0.58 : 1.0,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 90),
+            curve: Curves.easeOut,
+            height: 50,
+            transform: Matrix4.translationValues(0, _pressed ? 2.5 : 0, 0),
+            decoration: BoxDecoration(
+              color: widget.backgroundColor,
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: widget.borderColor, width: 1.2),
+              boxShadow: [
+                BoxShadow(
+                  color: widget.lipColor,
+                  blurRadius: 0,
+                  offset: Offset(0, depth),
+                ),
+              ],
+            ),
+            child: Center(
+              child: widget.loading
+                  ? SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.3,
+                        color: widget.foregroundColor,
+                      ),
+                    )
+                  : Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        widget.leading,
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Text(
+                            widget.label,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: widget.foregroundColor,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.1,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Crisp vector-painted 4-color Google "G" mark.
+class _GoogleLogoMark extends StatelessWidget {
+  const _GoogleLogoMark({this.size = 20});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(painter: _GoogleLogoPainter()),
+    );
+  }
+}
+
+class _GoogleLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = size.width * 0.21;
+    final rect = Rect.fromLTWH(
+      stroke / 2,
+      stroke / 2,
+      size.width - stroke,
+      size.height - stroke,
+    );
+
+    Paint arcPaint(Color color) => Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.butt;
+
+    // Red top arc
+    canvas.drawArc(rect, -math.pi * 0.78, math.pi * 0.56, false,
+        arcPaint(const Color(0xFFEA4335)));
+    // Yellow left arc
+    canvas.drawArc(rect, math.pi * 0.78, math.pi * 0.44, false,
+        arcPaint(const Color(0xFFFBBC05)));
+    // Green bottom arc
+    canvas.drawArc(rect, math.pi * 0.22, math.pi * 0.56, false,
+        arcPaint(const Color(0xFF34A853)));
+    // Blue right/lower-right arc
+    canvas.drawArc(rect, -math.pi * 0.04, math.pi * 0.29, false,
+        arcPaint(const Color(0xFF4285F4)));
+
+    // Blue horizontal crossbar of the "G"
+    final barPaint = Paint()
+      ..color = const Color(0xFF4285F4)
+      ..style = PaintingStyle.fill;
+    final barTop = size.height * 0.5 - stroke * 0.46;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          size.width * 0.50,
+          barTop,
+          size.width * 0.46,
+          stroke * 0.92,
+        ),
+        Radius.circular(stroke * 0.18),
+      ),
+      barPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+

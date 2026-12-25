@@ -41,12 +41,16 @@ void main() {
     expect(Formatters.currency(0), 'RWF 0');
   });
 
-  testWidgets('ProductCard renders name, supplier, price, and add-to-cart button',
+  testWidgets(
+      'ProductCard renders name, supplier, truncated description (#4D2F25), price (#E0591F), and add-to-cart button',
       (WidgetTester tester) async {
+    const longDescription =
+        'Freshly roasted single-origin highland Arabica beans with bright citrus aroma, smooth chocolate finish, and rich body ideal for daily brewing.';
     const product = ProductModel(
       id: 'p1',
       supplierId: 's1',
       name: 'Fresh Arabica Coffee Beans',
+      description: longDescription,
       price: 12500,
       stockQuantity: 10,
       supplierName: 'Kigali Roasters',
@@ -59,8 +63,8 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: SizedBox(
-            width: 200,
-            height: 280,
+            width: 172,
+            height: 256,
             child: ProductCard(
               product: product,
               onTap: () => tapped = true,
@@ -73,7 +77,16 @@ void main() {
 
     expect(find.text('Fresh Arabica Coffee Beans'), findsOneWidget);
     expect(find.text('Kigali Roasters'), findsOneWidget);
+    expect(find.text(longDescription), findsOneWidget);
     expect(find.text('RWF 12,500'), findsOneWidget);
+
+    final descWidget = tester.widget<Text>(find.text(longDescription));
+    expect(descWidget.style?.color, const Color(0xFF4D2F25));
+    expect(descWidget.overflow, TextOverflow.ellipsis);
+    expect(descWidget.maxLines, 2);
+
+    final priceWidget = tester.widget<Text>(find.text('RWF 12,500'));
+    expect(priceWidget.style?.color, const Color(0xFFE0591F));
 
     await tester.tap(find.byIcon(Icons.add_shopping_cart));
     await tester.pump();

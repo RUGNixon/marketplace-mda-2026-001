@@ -152,16 +152,39 @@ router.get('/me', authenticate, async (req, res, next) => {
 
 router.patch('/me', authenticate, async (req, res, next) => {
   try {
-    const { full_name, phone_number } = req.body;
+    const { full_name, phone_number, avatar_url } = req.body;
     const { rows } = await db.query(
       `UPDATE public.users
        SET full_name = COALESCE($1, full_name),
-           phone_number = COALESCE($2, phone_number)
-       WHERE id = $3
-       RETURNING id, full_name, email, phone_number, role, is_active, updated_at`,
-      [full_name?.trim() || null, phone_number?.trim() || null, req.user.id]
+           phone_number = COALESCE($2, phone_number),
+           avatar_url = COALESCE($3, avatar_url)
+       WHERE id = $4
+       RETURNING id, full_name, email, phone_number, avatar_url, role, is_active, updated_at`,
+      [
+        full_name?.trim() || null,
+        phone_number?.trim() || null,
+        avatar_url?.trim() || null,
+        req.user.id,
+      ]
     );
     return res.json({ user: rows[0] });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/change-password', authenticate, async (req, res, next) => {
+  try {
+    const { new_password } = req.body;
+    if (typeof new_password !== 'string' || new_password.length < 8 || new_password.length > 128) {
+      return res.status(400).json({ error: 'Password must be between 8 and 128 characters' });
+    }
+    const passwordHash = await bcrypt.hash(new_password, 12);
+    await db.query('UPDATE public.users SET password_hash = $1 WHERE id = $2', [
+      passwordHash,
+      req.user.id,
+    ]);
+    return res.json({ success: true });
   } catch (err) {
     return next(err);
   }

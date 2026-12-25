@@ -42,6 +42,8 @@ dependencies:
   cached_network_image: ^4.1.2
   flutter_dotenv: ^6.0.2
   flutter_local_notifications: ^23.2.0
+  flutter_web_auth_2: ^6.1.0
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:
@@ -64,6 +66,9 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  assets:
+    - assets/images/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

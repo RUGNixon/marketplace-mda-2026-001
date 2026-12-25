@@ -53,6 +53,7 @@ class _MarketplaceAppState extends State<MarketplaceApp>
     _notificationProvider = NotificationProvider(
       notificationService: NotificationService(apiClient: _apiClient),
       localNotificationService: _localNotifications,
+      tokenStorage: _tokenStorage,
     );
 
     _bootstrap();
@@ -96,6 +97,7 @@ class _MarketplaceAppState extends State<MarketplaceApp>
   Future<void> _bootstrap() async {
     await Future.wait([
       _localNotifications.initialize(),
+      _notificationProvider.loadPreferences(),
       _catalogProvider.loadHome(),
       _authProvider.initialize(),
     ]);

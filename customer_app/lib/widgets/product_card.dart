@@ -20,9 +20,14 @@ class ProductCard extends StatelessWidget {
   final VoidCallback? onAddToCart;
   final bool enableSupplierLink;
 
+  static const Color _descriptionColor = Color(0xFF4D2F25);
+  static const Color _priceColor = Color(0xFFE0591F);
+
   @override
   Widget build(BuildContext context) {
     final imageUrl = product.primaryImageUrl;
+    final descriptionText = product.description?.trim() ?? '';
+    final hasDescription = descriptionText.isNotEmpty;
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -32,7 +37,7 @@ class ProductCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             AspectRatio(
-              aspectRatio: 1.25,
+              aspectRatio: 1.32,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -160,16 +165,37 @@ class ProductCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Expanded(
-                      child: Text(
-                        product.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.ink,
-                          height: 1.22,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            product.name,
+                            maxLines: hasDescription ? 1 : 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.ink,
+                              height: 1.2,
+                            ),
+                          ),
+                          if (hasDescription)
+                            Flexible(
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Text(
+                                  descriptionText,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: _descriptionColor,
+                                    height: 1.24,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                     Row(
@@ -182,7 +208,7 @@ class ProductCard extends StatelessWidget {
                             style: const TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w800,
-                              color: AppTheme.primaryDark,
+                              color: _priceColor,
                             ),
                           ),
                         ),

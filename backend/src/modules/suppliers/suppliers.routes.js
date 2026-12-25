@@ -137,6 +137,22 @@ router.patch('/admin/:id/status', authenticate, requireRole('admin'), async (req
   }
 });
 
+// Public list of approved suppliers / partner kitchens
+router.get('/', async (_req, res, next) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT id, business_name, business_description, business_phone,
+              business_email, logo_url, business_address, status, created_at
+       FROM public.supplier_profiles
+       WHERE status = 'approved'
+       ORDER BY business_name ASC`
+    );
+    return res.json({ suppliers: rows });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // Public storefront endpoint: approved supplier profile, aggregate product rating & approved products
 router.get('/:id', async (req, res, next) => {
   try {

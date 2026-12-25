@@ -249,6 +249,78 @@ class CatalogService {
     return items;
   }
 
+  Future<List<({String productId, int totalOrdered})>> fetchPopularProductIds({
+    int limit = 10,
+  }) async {
+    try {
+      if (AppConfig.useExpressBackend) {
+        final res = await _api.express.get<Map<String, dynamic>>(
+          '/products/popular',
+          options: _publicOptions(),
+          queryParameters: {'limit': limit},
+        );
+        final list = res.data?['products'] as List? ?? const [];
+        return list
+            .whereType<Map<String, dynamic>>()
+            .map(
+              (row) => (
+                productId: (row['id'] ?? '').toString(),
+                totalOrdered: (row['total_ordered'] as num?)?.toInt() ?? 0,
+              ),
+            )
+            .where((e) => e.productId.isNotEmpty)
+            .toList();
+      }
+
+      final res = await _api.supabase.post<List<dynamic>>(
+        '/rest/v1/rpc/get_popular_products',
+        options: _publicOptions(),
+        data: {'p_limit': limit},
+      );
+      return (res.data ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(
+            (row) => (
+              productId: (row['product_id'] ?? '').toString(),
+              totalOrdered: (row['total_ordered'] as num?)?.toInt() ?? 0,
+            ),
+          )
+          .where((e) => e.productId.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<SupplierModel>> fetchSuppliers() async {
+    if (AppConfig.useExpressBackend) {
+      final res = await _api.express.get<Map<String, dynamic>>(
+        '/suppliers',
+        options: _publicOptions(),
+      );
+      final list = res.data?['suppliers'] as List? ?? const [];
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(SupplierModel.fromJson)
+          .toList();
+    }
+
+    final res = await _api.supabase.get<List<dynamic>>(
+      '/rest/v1/supplier_profiles',
+      options: _publicOptions(),
+      queryParameters: {
+        'status': 'eq.approved',
+        'select':
+            'id,business_name,business_description,business_phone,business_email,logo_url,business_address,status,created_at',
+        'order': 'business_name.asc',
+      },
+    );
+    return (res.data ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(SupplierModel.fromJson)
+        .toList();
+  }
+
   Future<SupplierStorefrontData?> fetchSupplierStorefront(
     String supplierId,
   ) async {

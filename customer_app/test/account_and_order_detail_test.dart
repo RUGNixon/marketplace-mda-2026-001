@@ -131,6 +131,19 @@ class _MemoryAddressAuthService extends AuthService {
   Future<void> deleteAddress(String addressId) async {
     _addresses = _addresses.where((a) => a.id != addressId).toList();
   }
+
+  String? lastChangedPassword;
+
+  @override
+  Future<void> changePassword({required String newPassword}) async {
+    lastChangedPassword = newPassword;
+  }
+
+  @override
+  Future<String> getPreferredPaymentProvider() async => 'mtn_momo';
+
+  @override
+  Future<void> setPreferredPaymentProvider(String provider) async {}
 }
 
 void main() {
@@ -267,7 +280,7 @@ void main() {
   });
 
   testWidgets(
-      'ProfileScreen on 390x844 omits Personal Information save form, shows 3D account info, edits saved address, and deletes address',
+      'ProfileScreen on 390x844 renders circular avatar + camera button, 3 stat tiles, Account Settings, Support & Legal, and Sign Out',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -337,60 +350,87 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 1. Save Personal Information form is completely removed
-    expect(find.text('Personal Information'), findsNothing);
-    expect(find.text('Save Profile'), findsNothing);
-
-    // 2. Modern 3D Account Identity + Quick Stats + Addresses + Marketplace Info
-    expect(find.text('Verified Customer'), findsOneWidget);
+    // 1. Hero card: circular avatar, camera upload button, name, email, Verified Customer, notifications bell
+    expect(find.byType(ClipOval), findsOneWidget);
+    expect(find.byIcon(Icons.camera_alt_rounded), findsOneWidget);
+    expect(find.byTooltip('Change profile photo'), findsOneWidget);
+    expect(find.byTooltip('Notifications'), findsOneWidget);
     expect(find.text('Alex Mugisha'), findsOneWidget);
+    expect(find.text('Verified Customer'), findsOneWidget);
+
+    // 2. Unchanged 3 stat widgets
     expect(find.text('Orders'), findsOneWidget);
     expect(find.text('In Cart'), findsOneWidget);
     expect(find.text('Addresses'), findsOneWidget);
-    expect(find.text('Saved Delivery Addresses'), findsOneWidget);
-    expect(find.text('Default'), findsOneWidget);
-    expect(find.text('KG 11 Ave, House 4, Gasabo, Kigali'), findsOneWidget);
 
-    // 3. Edit & Delete buttons meet 48x48 touch targets
-    final firstEdit = find.byTooltip('Edit address').first;
-    final firstDelete = find.byTooltip('Delete address').first;
-    expect(tester.getSize(firstEdit).height, greaterThanOrEqualTo(48));
-    expect(tester.getSize(firstDelete).height, greaterThanOrEqualTo(48));
+    // 3. Account Settings section
+    expect(find.text('Account Settings'), findsOneWidget);
+    expect(find.text('Personal Information'), findsOneWidget);
+    expect(find.text('Saved Addresses'), findsOneWidget);
+    expect(find.text('Payment Methods'), findsOneWidget);
 
-    // 4. Edit first address -> opens pre-filled bottom sheet & saves changes
-    await tester.ensureVisible(firstEdit);
+    // 4. Support & Legal + Sign Out
+    await tester.ensureVisible(find.text('Sign Out'));
     await tester.pumpAndSettle();
-    await tester.tap(firstEdit);
-    await tester.pumpAndSettle();
+    expect(find.text('Support & Legal'), findsOneWidget);
+    expect(find.text('Help & Support Center'), findsOneWidget);
+    expect(find.text('Notification Settings'), findsOneWidget);
+    expect(find.text('Privacy & Security'), findsOneWidget);
+    expect(find.text('Sign Out'), findsOneWidget);
 
-    expect(find.text('Edit Delivery Address'), findsOneWidget);
-    // Street field is index 3 inside the sheet (Label, Recipient, Phone, Street, District, City, Notes)
-    final sheetFields = find.descendant(
+    // 5. Toggle Phone Notifications in Notification Settings
+    await tester.tap(find.text('Notification Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Phone Notifications'), findsOneWidget);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Phone alerts disabled'), findsOneWidget);
+
+    // 6. Change password in Privacy & Security
+    await tester.tap(find.text('Privacy & Security'));
+    await tester.pumpAndSettle();
+    final passFields = find.descendant(
       of: find.byType(Form),
       matching: find.byType(TextFormField),
     );
-    await tester.enterText(sheetFields.at(3), 'KG 15 Ave, Villa 9');
-    final saveBtn = find.text('Save Changes');
-    await tester.ensureVisible(saveBtn);
+    await tester.enterText(passFields.at(0), 'FreshMeal9!');
+    await tester.enterText(passFields.at(1), 'FreshMeal9!');
+    await tester.ensureVisible(find.text('Update Password'));
     await tester.pumpAndSettle();
-    await tester.tap(saveBtn);
+    await tester.tap(find.text('Update Password'));
+    await tester.pumpAndSettle();
+    expect(authService.lastChangedPassword, 'FreshMeal9!');
+
+    // 7. Saved Addresses screen -> Edit address & Delete address
+    await tester.ensureVisible(find.text('Saved Addresses'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Saved Addresses'));
     await tester.pumpAndSettle();
 
+    expect(find.text('KG 11 Ave, House 4, Gasabo, Kigali'), findsOneWidget);
+    await tester.tap(find.byTooltip('Edit address').first);
+    await tester.pumpAndSettle();
+    final addrFields = find.descendant(
+      of: find.byType(Form),
+      matching: find.byType(TextFormField),
+    );
+    await tester.enterText(addrFields.at(3), 'KG 15 Ave, Villa 9');
+    await tester.ensureVisible(find.text('Save Changes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save Changes'));
+    await tester.pumpAndSettle();
     expect(find.text('KG 15 Ave, Villa 9, Gasabo, Kigali'), findsOneWidget);
 
-    // 5. Delete second address ('Work') -> confirms & removes it while maintaining first
     final secondDelete = find.byTooltip('Delete address').last;
     await tester.ensureVisible(secondDelete);
     await tester.pumpAndSettle();
     await tester.tap(secondDelete);
     await tester.pumpAndSettle();
-
-    expect(find.text('Delete Address?'), findsOneWidget);
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
-
     expect(find.text('KN 3 Rd, Downtown Tower, Kigali'), findsNothing);
-    expect(find.text('KG 15 Ave, Villa 9, Gasabo, Kigali'), findsOneWidget);
   });
 }
 

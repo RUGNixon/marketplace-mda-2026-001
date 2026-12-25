@@ -38,6 +38,9 @@ class AppConfig {
     return _readEnv('API_BASE_URL') ?? '';
   }
 
+  static const String oauthCallbackScheme = 'com.marketplace.customer';
+  static const String oauthRedirectUrl = '$oauthCallbackScheme://login-callback';
+
   static bool get useExpressBackend => apiBaseUrl.trim().isNotEmpty;
 }
 

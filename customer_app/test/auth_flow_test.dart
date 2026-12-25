@@ -1,3 +1,4 @@
+import 'package:customer_app/core/constants/app_config.dart';
 import 'package:customer_app/core/network/api_client.dart';
 import 'package:customer_app/core/storage/token_storage.dart';
 import 'package:customer_app/providers/auth_provider.dart';
@@ -11,6 +12,7 @@ import 'package:customer_app/services/auth_service.dart';
 import 'package:customer_app/services/cart_service.dart';
 import 'package:customer_app/services/notification_service.dart';
 import 'package:customer_app/services/order_service.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -18,12 +20,18 @@ import 'package:provider/provider.dart';
 Widget _wrapWithProviders({
   required Widget child,
   ThemeData? theme,
+  OAuthLauncher? oauthLauncher,
 }) {
   final apiClient = ApiClient(tokenStorage: TokenStorage());
   return MultiProvider(
     providers: [
       ChangeNotifierProvider(
-        create: (_) => AuthProvider(authService: AuthService(apiClient: apiClient)),
+        create: (_) => AuthProvider(
+          authService: AuthService(
+            apiClient: apiClient,
+            oauthLauncher: oauthLauncher,
+          ),
+        ),
       ),
       ChangeNotifierProvider(
         create: (_) => CartProvider(cartService: CartService(apiClient: apiClient)),
@@ -244,6 +252,89 @@ void main() {
     await tester.enterText(confirmField, 'Abcdefg1!');
     await tester.pumpAndSettle();
     expect(find.text('Passwords do not match'), findsNothing);
+  });
+
+  test('AuthService builds valid PKCE authorize URIs for Google and Apple', () {
+    final verifier = AuthService.generatePkceVerifier();
+    final challenge = AuthService.generatePkceChallenge(verifier);
+    expect(verifier.length, greaterThanOrEqualTo(43));
+    expect(challenge.length, greaterThanOrEqualTo(43));
+    expect(verifier.contains('='), isFalse);
+    expect(challenge.contains('='), isFalse);
+
+    final googleUri = AuthService.buildOAuthAuthorizeUri(
+      provider: SocialAuthProvider.google,
+      codeChallenge: challenge,
+    );
+    expect(googleUri.path, '/auth/v1/authorize');
+    expect(googleUri.queryParameters['provider'], 'google');
+    expect(googleUri.queryParameters['redirect_to'], AppConfig.oauthRedirectUrl);
+    expect(googleUri.queryParameters['code_challenge'], challenge);
+    expect(googleUri.queryParameters['code_challenge_method'], 's256');
+    expect(googleUri.queryParameters['prompt'], 'select_account');
+
+    final appleUri = AuthService.buildOAuthAuthorizeUri(
+      provider: SocialAuthProvider.apple,
+      codeChallenge: challenge,
+    );
+    expect(appleUri.queryParameters['provider'], 'apple');
+    expect(appleUri.queryParameters['code_challenge_method'], 's256');
+    expect(appleUri.queryParameters.containsKey('prompt'), isFalse);
+  });
+
+  testWidgets(
+      'Google and Apple sign-in options render cleanly, meet 48dp target, and handle cancel & provider errors',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final launchedUrls = <String>[];
+    var nextAction = 'cancel';
+
+    await tester.pumpWidget(
+      _wrapWithProviders(
+        oauthLauncher: ({required url, required callbackUrlScheme}) async {
+          launchedUrls.add(url);
+          expect(callbackUrlScheme, AppConfig.oauthCallbackScheme);
+          if (nextAction == 'cancel') {
+            throw PlatformException(code: 'CANCELED', message: 'User canceled');
+          }
+          return '${AppConfig.oauthRedirectUrl}?error=validation_failed&error_description=Unsupported+provider:+provider+is+not+enabled';
+        },
+        child: const AuthFlowScreen(initialMode: AuthMode.signIn),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final googleBtn = find.byKey(const Key('social_google_button'));
+    final appleBtn = find.byKey(const Key('social_apple_button'));
+    expect(googleBtn, findsOneWidget);
+    expect(appleBtn, findsOneWidget);
+    expect(find.text('Continue with Google'), findsOneWidget);
+    expect(find.text('Continue with Apple'), findsOneWidget);
+
+    expect(tester.getSize(googleBtn).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(appleBtn).height, greaterThanOrEqualTo(48));
+
+    // Tapping Google and canceling does not show an error banner
+    await tester.ensureVisible(googleBtn);
+    await tester.tap(googleBtn);
+    await tester.pumpAndSettle();
+    expect(launchedUrls.last, contains('provider=google'));
+    expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
+
+    // Tapping Apple when provider isn't enabled shows clear guidance
+    nextAction = 'provider_disabled';
+    await tester.ensureVisible(appleBtn);
+    await tester.tap(appleBtn);
+    await tester.pumpAndSettle();
+    expect(launchedUrls.last, contains('provider=apple'));
+    expect(
+      find.textContaining('Apple sign-in is not yet enabled on the server'),
+      findsOneWidget,
+    );
   });
 }
 

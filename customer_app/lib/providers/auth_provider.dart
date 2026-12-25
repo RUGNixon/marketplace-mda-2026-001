@@ -15,6 +15,9 @@ class AuthProvider extends ChangeNotifier {
   List<CustomerAddressModel> _addresses = const [];
   bool _initializing = true;
   bool _busy = false;
+  SocialAuthProvider? _activeSocialProvider;
+  bool _uploadingAvatar = false;
+  String _preferredPaymentProvider = 'mtn_momo';
   String? _error;
 
   UserModel? get user => _user;
@@ -23,12 +26,17 @@ class AuthProvider extends ChangeNotifier {
   bool get isAuthenticated => _user != null && _hasJwtToken;
   bool get initializing => _initializing;
   bool get busy => _busy;
+  SocialAuthProvider? get activeSocialProvider => _activeSocialProvider;
+  bool get uploadingAvatar => _uploadingAvatar;
+  String get preferredPaymentProvider => _preferredPaymentProvider;
   String? get error => _error;
 
   Future<void> initialize() async {
     _initializing = true;
     notifyListeners();
     try {
+      _preferredPaymentProvider =
+          await _authService.getPreferredPaymentProvider();
       final restored = await _authService.restoreSession();
       final hasToken = await _authService.hasValidAccessToken();
       if (restored != null && hasToken) {
@@ -73,6 +81,38 @@ class AuthProvider extends ChangeNotifier {
       return false;
     } finally {
       _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> signInWithSocial(SocialAuthProvider provider) async {
+    _busy = true;
+    _activeSocialProvider = provider;
+    _error = null;
+    notifyListeners();
+    try {
+      final res = await _authService.signInWithOAuth(provider);
+      if (res.cancelled) {
+        return false;
+      }
+      final hasToken = await _authService.hasValidAccessToken();
+      if (res.user != null && hasToken) {
+        _user = res.user;
+        _hasJwtToken = true;
+        _addresses = await _authService.fetchAddresses(_user!.id);
+        return true;
+      }
+      _user = null;
+      _hasJwtToken = false;
+      _addresses = const [];
+      _error = 'Authentication session token is missing.';
+      return false;
+    } catch (e) {
+      _error = Formatters.extractError(e);
+      return false;
+    } finally {
+      _busy = false;
+      _activeSocialProvider = null;
       notifyListeners();
     }
   }
@@ -229,6 +269,54 @@ class AuthProvider extends ChangeNotifier {
       _busy = false;
       notifyListeners();
     }
+  }
+
+  Future<bool> uploadProfilePhoto({
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    if (_user == null) return false;
+    _uploadingAvatar = true;
+    _error = null;
+    notifyListeners();
+    try {
+      _user = await _authService.uploadAvatar(
+        userId: _user!.id,
+        bytes: bytes,
+        fileName: fileName,
+      );
+      return true;
+    } catch (e) {
+      _error = Formatters.extractError(e);
+      return false;
+    } finally {
+      _uploadingAvatar = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> changePassword(String newPassword) async {
+    if (_user == null) return false;
+    _busy = true;
+    _error = null;
+    notifyListeners();
+    try {
+      await _authService.changePassword(newPassword: newPassword);
+      return true;
+    } catch (e) {
+      _error = Formatters.extractError(e);
+      return false;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setPreferredPaymentProvider(String provider) async {
+    if (provider != 'mtn_momo' && provider != 'airtel_money') return;
+    _preferredPaymentProvider = provider;
+    notifyListeners();
+    await _authService.setPreferredPaymentProvider(provider);
   }
 
   Future<void> signOut() async {

@@ -1,26 +1,114 @@
 import 'dart:convert';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 
 import '../core/constants/app_config.dart';
 import '../core/network/api_client.dart';
 import '../models/customer_address_model.dart';
 import '../models/user_model.dart';
 
+enum SocialAuthProvider {
+  google,
+  apple;
+
+  String get supabaseId => name;
+
+  String get displayName => switch (this) {
+        SocialAuthProvider.google => 'Google',
+        SocialAuthProvider.apple => 'Apple',
+      };
+}
+
+typedef OAuthLauncher = Future<String> Function({
+  required String url,
+  required String callbackUrlScheme,
+});
+
 class AuthResult {
   const AuthResult({
     this.user,
     this.needsEmailVerification = false,
+    this.cancelled = false,
   });
 
   final UserModel? user;
   final bool needsEmailVerification;
+  final bool cancelled;
 }
 
 class AuthService {
-  AuthService({required ApiClient apiClient}) : _api = apiClient;
+  AuthService({
+    required ApiClient apiClient,
+    OAuthLauncher? oauthLauncher,
+  })  : _api = apiClient,
+        _oauthLauncher = oauthLauncher ?? _defaultOAuthLauncher;
 
   final ApiClient _api;
+  final OAuthLauncher _oauthLauncher;
+
+  static Future<String> _defaultOAuthLauncher({
+    required String url,
+    required String callbackUrlScheme,
+  }) {
+    return FlutterWebAuth2.authenticate(
+      url: url,
+      callbackUrlScheme: callbackUrlScheme,
+    );
+  }
+
+  /// Generates a cryptographically random PKCE code verifier (RFC 7636).
+  static String generatePkceVerifier() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(32, (_) => random.nextInt(256));
+    return base64UrlEncode(bytes).replaceAll('=', '');
+  }
+
+  /// Computes the S256 PKCE code challenge for [verifier].
+  static String generatePkceChallenge(String verifier) {
+    final digest = sha256.convert(utf8.encode(verifier));
+    return base64UrlEncode(digest.bytes).replaceAll('=', '');
+  }
+
+  /// Builds the Supabase Auth OAuth authorize URI with PKCE parameters.
+  static Uri buildOAuthAuthorizeUri({
+    required SocialAuthProvider provider,
+    required String codeChallenge,
+    String? redirectTo,
+  }) {
+    final base = Uri.parse(AppConfig.supabaseUrl);
+    final query = <String, String>{
+      'provider': provider.supabaseId,
+      'redirect_to': redirectTo ?? AppConfig.oauthRedirectUrl,
+      'code_challenge': codeChallenge,
+      'code_challenge_method': 's256',
+      if (provider == SocialAuthProvider.google) 'prompt': 'select_account',
+    };
+    return base.replace(
+      path: '/auth/v1/authorize',
+      queryParameters: query,
+    );
+  }
+
+  /// Extracts `sub` (user ID) from a JWT payload when available.
+  static String? extractJwtSubject(String token) {
+    final parts = token.split('.');
+    if (parts.length != 3) return null;
+    try {
+      final normalized = base64Url.normalize(parts[1]);
+      final decoded = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+      if (decoded is Map<String, dynamic>) {
+        final sub = decoded['sub']?.toString();
+        if (sub != null && sub.isNotEmpty) return sub;
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
 
   /// Returns true when [token] is non-empty and, if formatted as a 3-part JWT,
   /// its `exp` claim (when present) has not elapsed yet.
@@ -99,6 +187,111 @@ class AuthService {
     );
 
     final user = await fetchProfile(authUid);
+    if (user == null || !user.isActive) {
+      await signOut();
+      throw Exception('This customer account is inactive or unavailable.');
+    }
+    return AuthResult(user: user);
+  }
+
+  /// Signs in (or creates a customer account) via Google or Apple using
+  /// Supabase Auth OAuth with PKCE and an in-app browser session.
+  Future<AuthResult> signInWithOAuth(SocialAuthProvider provider) async {
+    final codeVerifier = generatePkceVerifier();
+    final codeChallenge = generatePkceChallenge(codeVerifier);
+    final authorizeUri = buildOAuthAuthorizeUri(
+      provider: provider,
+      codeChallenge: codeChallenge,
+    );
+
+    final String callbackUrl;
+    try {
+      callbackUrl = await _oauthLauncher(
+        url: authorizeUri.toString(),
+        callbackUrlScheme: AppConfig.oauthCallbackScheme,
+      );
+    } on PlatformException catch (e) {
+      final code = e.code.toUpperCase();
+      final msg = (e.message ?? '').toLowerCase();
+      if (code == 'CANCELED' ||
+          code == 'CANCELLED' ||
+          msg.contains('cancel') ||
+          msg.contains('user canceled')) {
+        return const AuthResult(cancelled: true);
+      }
+      throw Exception(
+        'Could not open ${provider.displayName} sign-in: ${e.message ?? e.code}',
+      );
+    }
+
+    final uri = Uri.parse(callbackUrl);
+    final params = <String, String>{
+      ...uri.queryParameters,
+      if (uri.fragment.isNotEmpty) ...Uri.splitQueryString(uri.fragment),
+    };
+
+    final oauthError = params['error_description'] ?? params['error'];
+    if (oauthError != null && oauthError.trim().isNotEmpty) {
+      final lower = oauthError.toLowerCase();
+      if (lower.contains('unsupported provider') ||
+          lower.contains('provider is not enabled')) {
+        throw Exception(
+          '${provider.displayName} sign-in is not yet enabled on the server. '
+          'Enable ${provider.displayName} in Supabase Authentication → Providers.',
+        );
+      }
+      if (lower.contains('access_denied') || lower.contains('cancel')) {
+        return const AuthResult(cancelled: true);
+      }
+      throw Exception(oauthError.replaceAll('+', ' '));
+    }
+
+    String? accessToken = params['access_token'];
+    String? refreshToken = params['refresh_token'];
+    String? authUid;
+
+    final authCode = params['code'];
+    if (authCode != null && authCode.isNotEmpty) {
+      final res = await _api.supabase.post<Map<String, dynamic>>(
+        '/auth/v1/token?grant_type=pkce',
+        data: {
+          'auth_code': authCode,
+          'code_verifier': codeVerifier,
+        },
+        options: Options(extra: const {'skipAuth': true}),
+      );
+      final data = res.data ?? const <String, dynamic>{};
+      accessToken = data['access_token']?.toString();
+      refreshToken = data['refresh_token']?.toString();
+      final authUser = data['user'] as Map<String, dynamic>?;
+      authUid = authUser?['id']?.toString();
+    }
+
+    if (accessToken == null || !isUsableJwt(accessToken)) {
+      throw Exception(
+        '${provider.displayName} sign-in did not return a valid session.',
+      );
+    }
+
+    authUid ??= extractJwtSubject(accessToken);
+    if (authUid == null || authUid.isEmpty) {
+      throw Exception('Could not determine user identity from ${provider.displayName}.');
+    }
+
+    await _api.tokenStorage.saveSession(
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+      userId: authUid,
+    );
+
+    // First-time OAuth users are provisioned by the DB trigger on auth.users;
+    // retry once briefly if the row is still committing.
+    UserModel? user = await fetchProfile(authUid);
+    if (user == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      user = await fetchProfile(authUid);
+    }
+
     if (user == null || !user.isActive) {
       await signOut();
       throw Exception('This customer account is inactive or unavailable.');
@@ -253,11 +446,14 @@ class AuthService {
     }
   }
 
+  static const _userSelectFields =
+      'id,full_name,email,phone_number,avatar_url,role,is_active';
+
   Future<UserModel?> fetchProfile(String uid) async {
     final res = await _api.supabase.get<List<dynamic>>(
       '/rest/v1/users',
       queryParameters: {
-        'select': 'id,full_name,email,phone_number,role,is_active',
+        'select': _userSelectFields,
         'or': '(auth_user_id.eq.$uid,id.eq.$uid)',
         'limit': '1',
       },
@@ -266,6 +462,77 @@ class AuthService {
     if (list.isEmpty) return null;
     return UserModel.fromJson(list.first as Map<String, dynamic>);
   }
+
+  Future<UserModel> uploadAvatar({
+    required String userId,
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    final lower = fileName.toLowerCase();
+    final (ext, contentType) = lower.endsWith('.png')
+        ? ('png', 'image/png')
+        : lower.endsWith('.webp')
+            ? ('webp', 'image/webp')
+            : ('jpg', 'image/jpeg');
+
+    final authUid = (await _api.tokenStorage.getUserId()) ?? userId;
+    final objectPath =
+        '$authUid/avatar_${DateTime.now().millisecondsSinceEpoch}.$ext';
+
+    await _api.supabase.post<dynamic>(
+      '/storage/v1/object/user-avatars/$objectPath',
+      data: bytes,
+      options: Options(
+        headers: {
+          'Content-Type': contentType,
+          'x-upsert': 'true',
+        },
+      ),
+    );
+
+    final publicUrl =
+        '${AppConfig.supabaseUrl}/storage/v1/object/public/user-avatars/$objectPath';
+
+    if (AppConfig.useExpressBackend) {
+      final res = await _api.express.patch<Map<String, dynamic>>(
+        '/auth/me',
+        data: {'avatar_url': publicUrl},
+      );
+      return UserModel.fromJson(res.data!['user'] as Map<String, dynamic>);
+    }
+
+    final res = await _api.supabase.patch<List<dynamic>>(
+      '/rest/v1/users',
+      queryParameters: {
+        'id': 'eq.$userId',
+        'select': _userSelectFields,
+      },
+      options: Options(headers: {'Prefer': 'return=representation'}),
+      data: {'avatar_url': publicUrl},
+    );
+    return UserModel.fromJson(res.data!.first as Map<String, dynamic>);
+  }
+
+  Future<void> changePassword({required String newPassword}) async {
+    if (AppConfig.useExpressBackend) {
+      await _api.express.post<Map<String, dynamic>>(
+        '/auth/change-password',
+        data: {'new_password': newPassword},
+      );
+      return;
+    }
+
+    await _api.supabase.put<Map<String, dynamic>>(
+      '/auth/v1/user',
+      data: {'password': newPassword},
+    );
+  }
+
+  Future<String> getPreferredPaymentProvider() =>
+      _api.tokenStorage.getPreferredPaymentProvider();
+
+  Future<void> setPreferredPaymentProvider(String provider) =>
+      _api.tokenStorage.setPreferredPaymentProvider(provider);
 
   Future<UserModel> updateProfile({
     required String userId,
@@ -287,7 +554,10 @@ class AuthService {
 
     final res = await _api.supabase.patch<List<dynamic>>(
       '/rest/v1/users',
-      queryParameters: {'id': 'eq.$userId'},
+      queryParameters: {
+        'id': 'eq.$userId',
+        'select': _userSelectFields,
+      },
       options: Options(headers: {'Prefer': 'return=representation'}),
       data: {
         'full_name': fullName.trim(),

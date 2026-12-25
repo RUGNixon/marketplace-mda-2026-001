@@ -53,6 +53,40 @@ router.get('/', async (req, res, next) => {
   }
 });
 
+// Public most ordered (popular) products
+router.get('/popular', async (req, res, next) => {
+  try {
+    const rawLimit = Number.parseInt(String(req.query.limit || '10'), 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 50) : 10;
+    const { rows } = await db.query(
+      `SELECT p.*, sp.business_name AS supplier_name, c.name AS category_name,
+              pop.total_ordered::int AS total_ordered,
+              COALESCE(
+                (SELECT json_agg(pi ORDER BY pi.is_primary DESC, pi.sort_order ASC)
+                 FROM public.product_images pi WHERE pi.product_id = p.id),
+                '[]'::json
+              ) AS images
+       FROM (
+         SELECT oi.product_id, SUM(oi.quantity) AS total_ordered, MAX(so.created_at) AS last_ordered_at
+         FROM public.order_items oi
+         JOIN public.sub_orders so ON so.id = oi.sub_order_id
+         WHERE oi.product_id IS NOT NULL AND so.status <> 'cancelled'
+         GROUP BY oi.product_id
+       ) pop
+       JOIN public.products p ON p.id = pop.product_id
+       JOIN public.supplier_profiles sp ON sp.id = p.supplier_id
+       LEFT JOIN public.categories c ON c.id = p.category_id
+       WHERE p.status = 'approved' AND p.is_active = TRUE AND sp.status = 'approved'
+       ORDER BY pop.total_ordered DESC, pop.last_ordered_at DESC
+       LIMIT $1`,
+      [limit]
+    );
+    return res.json({ products: rows });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // Public single product detail
 router.get('/:id', async (req, res, next) => {
   try {
